@@ -217,11 +217,29 @@ public sealed partial class CatalogStore : IAsyncDisposable
         using var grouping=filter.Grouping.Enabled?new FolderGroupingQuery(c,transaction,filter,cancellation):null;
         using var cmd=c.CreateCommand();cmd.Transaction=transaction;
         string predicate=filter.IncludePending ? $"({query.CandidateExpression}) AND ({query.StateExpression})='Pending'" : query.MatchExpression;
-        cmd.CommandText=$"SELECT f.entry_id,f.file_version,f.relative_path,f.directory_id,f.logical_bytes,f.allocated_bytes,f.kind,f.root_id,r.display_path,r.root_epoch,f.path_revision,b.location_id,b.binding_revision,f.physical_identity FROM Files f JOIN Roots r ON r.root_id=f.root_id JOIN DirectoryLocationBindings b ON b.directory_id=f.directory_id {(grouping is null?"":FolderGroupingQuery.Join)} WHERE {predicate} ORDER BY {(grouping is null?"":FolderGroupingQuery.OrderPrefix)}{query.OrderBy} LIMIT 256";
         foreach(var p in query.Parameters)cmd.Parameters.AddWithValue(p.Key,p.Value);
-        using var rows=cmd.ExecuteReader();var items=new List<SnapshotItem>(256);
-        while(rows.Read()){cancellation.ThrowIfCancellationRequested();items.Add(new(items.Count,rows.GetString(0),rows.GetInt64(1),rows.GetString(2),rows.GetString(3),rows.GetInt64(4),rows.IsDBNull(5)?null:rows.GetInt64(5),rows.GetString(6)){SourceRootId=rows.GetString(7),SourceRootPath=rows.GetString(8),SourceRootEpoch=rows.GetInt64(9),PathRevision=rows.GetInt64(10),DirectoryLocationId=rows.GetString(11),BindingRevision=rows.GetInt64(12),PhysicalIdentity=rows.IsDBNull(13)?null:rows.GetString(13)});}
-        rows.Close();transaction.Commit();return new FirstResultPage(items,rev,filter.IncludePending);
+        var items=new List<SnapshotItem>(256);
+        void ReadItems(string indexHint, string restriction)
+        {
+            items.Clear();
+            cmd.CommandText=$"SELECT f.entry_id,f.file_version,f.relative_path,f.directory_id,f.logical_bytes,f.allocated_bytes,f.kind,f.root_id,r.display_path,r.root_epoch,f.path_revision,b.location_id,b.binding_revision,f.physical_identity FROM Files f {indexHint} JOIN Roots r ON r.root_id=f.root_id JOIN DirectoryLocationBindings b ON b.directory_id=f.directory_id {(grouping is null?"":FolderGroupingQuery.Join)} WHERE ({predicate}) {restriction} ORDER BY {(grouping is null?"":FolderGroupingQuery.OrderPrefix)}{query.OrderBy} LIMIT 256";
+            using var rows=cmd.ExecuteReader();
+            while(rows.Read()){cancellation.ThrowIfCancellationRequested();items.Add(new(items.Count,rows.GetString(0),rows.GetInt64(1),rows.GetString(2),rows.GetString(3),rows.GetInt64(4),rows.IsDBNull(5)?null:rows.GetInt64(5),rows.GetString(6)){SourceRootId=rows.GetString(7),SourceRootPath=rows.GetString(8),SourceRootEpoch=rows.GetInt64(9),PathRevision=rows.GetInt64(10),DirectoryLocationId=rows.GetString(11),BindingRevision=rows.GetInt64(12),PhysicalIdentity=rows.IsDBNull(13)?null:rows.GetString(13)});}
+        }
+        if (grouping is null && filter.CollectionId is null && !filter.IncludePending &&
+            filter.Kinds.Length == 1 && filter.Sort is { Field: "name", Direction: "asc" })
+        {
+            // A strict boundary examines at most 511 rows, even if a million
+            // files share one name. A full page below it is the global first page.
+            cmd.Parameters.AddWithValue("$pageRoot",filter.RootId);
+            ReadItems("INDEXED BY IX_Files_Name","""
+                AND f.name_sort_key < (SELECT name_sort_key FROM Files INDEXED BY IX_Files_Name
+                    WHERE root_id=$pageRoot AND entry_state='present' ORDER BY name_sort_key LIMIT 1 OFFSET 511)
+                """);
+            cmd.Parameters.RemoveAt("$pageRoot");
+        }
+        if(items.Count<256)ReadItems("","");
+        transaction.Commit();return new FirstResultPage(items,rev,filter.IncludePending);
     },cancellation,foreground:true);
 
     public Task<DirectoryListing> ReadChildDirectories(string rootId,string relativeParent,string basePath,string storage,CancellationToken cancellation=default)=>interactiveReader.Execute(c=>
