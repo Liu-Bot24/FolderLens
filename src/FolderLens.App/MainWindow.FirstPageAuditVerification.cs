@@ -77,11 +77,22 @@ public sealed partial class MainWindow
                 if(resultHandle is null||!ReferenceEquals(selected,row))throw new InvalidOperationException("真实扫描完成入口没有在首批选中后失败时自动升级。");
                 report["scanCompletionRetriesSelectedFirstPage"]=true;
                 // The real metadata completion path must also retry this state.
+                // Browsing metadata is demand-driven: a name sort never starts it,
+                // so submit a content sort whose query needs decoded dimensions.
                 verifyScanBarrier=null;release.TrySetResult();if(metadataTask is not null)await metadataTask;
+                var metadataEntered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var metadataRelease=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                verifyVideoMetadataBarrier=token=>{metadataEntered.TrySetResult();return metadataRelease.Task.WaitAsync(token);};
+                bool previousSuppress=suppressFilters;suppressFilters=true;
+                try{SelectTag(SortField,"width");}finally{suppressFilters=previousSuppress;}
+                if((SortField.SelectedItem as Microsoft.UI.Xaml.Controls.ComboBoxItem)?.Tag?.ToString()!="width")throw new InvalidOperationException("当前分类不提供宽度排序。");
                 await ResetFirstPageFixture();verifyCandidateBarrier=_=>throw new IOException("MetadataFirstPageFailure");
                 verifyFirstPageBarrier=async _=>{row=firstPageSequence[1];await SelectPreview(row);};
-                await RefreshQuery();verifyCandidateBarrier=null;verifyFirstPageBarrier=null;
-                await StartMetadataRefresh();
+                try{await RefreshQuery();}finally{verifyCandidateBarrier=null;verifyFirstPageBarrier=null;}
+                if(!FolderLens.Core.MetadataDemand.ForQuery(submittedBrowserFilter!)||selected is null||!ReferenceEquals(selected,row)||resultHandle is not null)
+                    throw new InvalidOperationException("元数据完成入口的首批选中后失败前置条件未形成。");
+                await metadataEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                var metadata=StartMetadataRefresh();metadataRelease.TrySetResult();await metadata;
                 if(resultHandle is null||!ReferenceEquals(selected,row))throw new InvalidOperationException("元数据完成入口没有恢复首批升级。");
                 report["metadataCompletionRetriesSelectedFirstPage"]=true;
             }
@@ -108,6 +119,7 @@ public sealed partial class MainWindow
                     report["laterSelectionOwnsPreview"]=true;
                 }
             }
+            report["status"]="PASS";
         }
         finally
         {
