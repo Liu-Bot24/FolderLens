@@ -35,8 +35,19 @@ public sealed partial class MainWindow
     private async Task<FileProperties> ResolveRow(FileRow row,string id,CancellationToken token)
     {
         long collectionVersion=collectionChangeVersion;
-        var file=await catalog!.ResolveFileRead(SourceRootId(row),row.Item!.EntryId,row.Item.Version,prefetchSourceProbe,approvedCloud.Contains(CloudKey(row)),token,foreground:ReferenceEquals(row,selected));
+        var item=row.Item!;
+        string source=SourceRootId(row);
+        Task<FileProperties> Read()=>catalog!.ResolveFileRead(source,item.EntryId,item.Version,prefetchSourceProbe,approvedCloud.Contains(CloudKey(row)),token,foreground:ReferenceEquals(row,selected));
+        var file=await Read();
         token.ThrowIfCancellationRequested();
+        if(row.KindVerified&&!file.KindVerified&&row.Item?.EntryId==item.EntryId&&row.Item.Version==item.Version)
+        {
+            // The caller also needs the verified properties, not the stale
+            // snapshot it started reading before the content probe finished.
+            file=await Read();
+            token.ThrowIfCancellationRequested();
+            if(!file.KindVerified)throw new IOException("FileChanged");
+        }
         row.UpdateProperties(file,collectionVersion==collectionChangeVersion);return file;
     }
     private async void ShowProperties(object sender,RoutedEventArgs e)

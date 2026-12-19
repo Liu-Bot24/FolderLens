@@ -122,6 +122,7 @@ public sealed class FileRow : ObservableObject
     public string SourceSignature {get;private set;}="";
     public string? HydrationState {get;private set;}
     private string kind="other";
+    public bool KindVerified {get;private set;}
     public string Kind {get=>kind;private set{if(SetProperty(ref kind,value)){if(value=="other")Thumbnail=null;NotifyTextExcerpt();OnPropertyChanged(nameof(VideoBadgeVisibility));OnPropertyChanged(nameof(ThumbnailErrorLabel));OnPropertyChanged(nameof(FileIconVisibility));OnPropertyChanged(nameof(FileTypeLabel));OnPropertyChanged(nameof(FileTypeBadge));}}}
     public string SizeText=>Item is {} item?FormatBytes(item.Bytes):"";
     private double cardWidth=144;
@@ -154,12 +155,16 @@ public sealed class FileRow : ObservableObject
             throw new InvalidOperationException("文件列表已变化，请刷新后重试。");
         Item=item;Ordinal=item.Ordinal;OnPropertyChanged(nameof(QuickCollectEnabled));
     }
-    public void Fill(SnapshotItem item){bool replaced=Item is null||Item.EntryId!=item.EntryId||Item.Version!=item.Version;Item=item;if(replaced){modifiedKnown=false;presence=Presence.Present;SourceSignature="";HydrationState=null;CompleteThumbnailRecovery();DemandedPropertiesLoaded=false;DemandedPropertiesFailed=false;SetTextExcerpt("",0,false);IsAudioOnly=false;DurationText="";SetCollected(false);}OnPropertyChanged(nameof(QuickCollectEnabled));Name=System.IO.Path.GetFileName(item.RelativePath);RelativePath=item.RelativePath;Kind=item.Kind;OnPropertyChanged(nameof(DisplayName));OnPropertyChanged(nameof(DisplayPath));OnPropertyChanged(nameof(NavigationPath));FormatText=System.IO.Path.GetExtension(Name).TrimStart('.').ToUpperInvariant();CardInfo=FormatText;Detail=$"{CardInfo} · {SizeText}";OnPropertyChanged(nameof(SizeText));OnPropertyChanged(nameof(FileIconVisibility));OnPropertyChanged(nameof(FileTypeLabel));OnPropertyChanged(nameof(FileTypeBadge));}
+    public void Fill(SnapshotItem item){bool replaced=Item is null||Item.EntryId!=item.EntryId||Item.Version!=item.Version;Item=item;if(replaced){KindVerified=false;modifiedKnown=false;presence=Presence.Present;SourceSignature="";HydrationState=null;CompleteThumbnailRecovery();DemandedPropertiesLoaded=false;DemandedPropertiesFailed=false;SetTextExcerpt("",0,false);IsAudioOnly=false;DurationText="";SetCollected(false);}OnPropertyChanged(nameof(QuickCollectEnabled));Name=System.IO.Path.GetFileName(item.RelativePath);RelativePath=item.RelativePath;if(!KindVerified)Kind=item.Kind;OnPropertyChanged(nameof(DisplayName));OnPropertyChanged(nameof(DisplayPath));OnPropertyChanged(nameof(NavigationPath));FormatText=System.IO.Path.GetExtension(Name).TrimStart('.').ToUpperInvariant();CardInfo=FormatText;Detail=$"{CardInfo} · {SizeText}";OnPropertyChanged(nameof(SizeText));OnPropertyChanged(nameof(FileIconVisibility));OnPropertyChanged(nameof(FileTypeLabel));OnPropertyChanged(nameof(FileTypeBadge));}
     public void Fail(Exception error){Name="加载失败";CardInfo="请刷新后重试";Detail=UserMessages.Error(error);}
     public void DescribeImage(int width,int height,string format){CardInfo=$"{width:N0} × {height:N0}  {format.ToUpperInvariant()}";Detail=$"{CardInfo} · {SizeText}";}
     public void UpdateProperties(FileProperties file,bool updateCollection=true)
     {
         if(Item is null||Item.EntryId!=file.EntryId||Item.Version!=file.Version)return;
+        // Content probes can refine the kind without changing the file version.
+        // A property read started before the probe cannot undo its result.
+        if(KindVerified&&!file.KindVerified)return;
+        KindVerified=file.KindVerified;
         SourceSignature=file.SourceSignature;
         IsAudioOnly=file.Kind=="audio"&&file.FieldStates.TryGetValue("media",out var mediaState)&&mediaState.State=="ready";
         if(updateCollection)SetCollected(file.IsCollected);OnPropertyChanged(nameof(QuickCollectEnabled));
@@ -262,6 +267,9 @@ public sealed partial class VirtualResults : IList,IDisposable
             // admission slots. This is one bounded page on the priority DB lane.
             var page=await (foreground?foregroundRead(position/256,request.Token):data.Read(position/256,request.Token));
             request.Token.ThrowIfCancellationRequested();
+            // A priority read can fill this same placeholder while a cached
+            // page is pending. Keep the live properties of the winning read.
+            if(row.Item is not null)return;
             row.SetPresentation(cardWidth,showPaths);
             row.Fill(page[position%256]);
         }

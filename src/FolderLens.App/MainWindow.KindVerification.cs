@@ -43,18 +43,57 @@ public sealed partial class MainWindow
         await Check("video",["scene.mp4"]);
         await Check("all",["BINARY","LICENSE","README","caption.srt","scene.mp4","sound.aiff","sound.caf","sound.mov","sound.mp4"]);
         var all=await catalog!.ReadPage(resultHandle!.Id,0);
+        var readme=all.Single(item=>item.RelativePath=="README");
+        var original=await catalog.ReadFileProperties(rootId,readme.EntryId,readme.Version)
+            ?? throw new InvalidOperationException("缺少探测前的 README 属性。");
+        if(original.Kind!="other")throw new InvalidOperationException("全部文件不应提前探测未选中的无扩展名文件。");
         foreach(string name in new[]{"README","BINARY"})
         {
             int index=(int)all.Single(item=>item.RelativePath==name).Ordinal;
-            await SelectBrowserOrdinal(results!,index,lifetime.Token);
-            if(selected?.Kind!=(name=="README"?"text":"other")||previewReadySelection!=selection||previewFailure is not null)
+            bool adopted=await SelectBrowserOrdinal(results!,index,lifetime.Token);
+            bool text=name=="README",reader=TextScroll.Visibility==Microsoft.UI.Xaml.Visibility.Visible;
+            report[name]=new{adopted,selected=selected?.Name,kind=selected?.Kind,properties=selectedProperties?.Kind,
+                ready=previewReadySelection==selection,reader,previewStage,previewFailure};
+            if(!adopted||selected?.Name!=name||selected.Kind!=(text?"text":"other")||previewReadySelection!=selection||
+                previewFailure is not null||reader!=text||text&&!TextContent.Text.Contains("第一行"))
                 throw new InvalidOperationException("从全部文件打开时类型错误："+name+" / "+previewFailure);
         }
+        var verified=await catalog.ReadFileProperties(rootId,readme.EntryId,readme.Version)
+            ?? throw new InvalidOperationException("缺少探测后的 README 属性。");
+        await VerifyLateClassification(readme,original,verified,report);
         ClearResultSelection();
         await Check("text",["LICENSE","README","caption.srt"]);
         await SelectBrowserOrdinal(results!,1,lifetime.Token);
         if(selected?.Kind!="text"||previewReadySelection!=selection||previewFailure is not null)
             throw new InvalidOperationException("无扩展名文档未进入阅读器。");
         report["status"]="PASS";
+    }
+
+    private static async Task VerifyLateClassification(SnapshotItem item,FileProperties before,FileProperties after,Dictionary<string,object> report)
+    {
+        // A visible page and its properties can have been read before the user
+        // selects a file. Complete both after its verified kind is available.
+        var page=new[]{item with{Ordinal=0}};
+        var held=new TaskCompletionSource<IReadOnlyList<SnapshotItem>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var view=new VirtualResults(1,(_,_)=>held.Task,(_,_)=>Task.FromResult<IReadOnlyList<SnapshotItem>>(page));
+        var row=(FileRow)view[0]!;
+        var pending=view.EnsureLoaded(row,CancellationToken.None);
+        try
+        {
+            if(pending.IsCompleted)throw new InvalidOperationException("未挂起后台结果页。");
+            await view.EnsureLoaded(row,CancellationToken.None,foreground:true);
+            row.UpdateProperties(after);
+            if(row.Kind!="text")throw new InvalidOperationException("前台未识别 README。");
+        }
+        finally{held.TrySetResult(page);}
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        bool latePage=row.Kind=="text"&&row.SourceSignature==after.SourceSignature&&row.KindVerified;
+        row.UpdateProperties(after);
+        row.UpdateProperties(before);
+        bool lateProperties=row.Kind=="text"&&row.KindVerified&&!before.KindVerified&&after.KindVerified;
+        row.Fill(page[0] with{Version=item.Version+1});
+        bool newVersion=row.Kind=="other"&&!row.KindVerified;
+        report["classificationLifetime"]=new{latePage,lateProperties,newVersion};
+        if(!latePage||!lateProperties||!newVersion)throw new InvalidOperationException("迟到的列表或属性覆盖了已探测的文件类型，或新版本保留了旧类型。");
     }
 }
