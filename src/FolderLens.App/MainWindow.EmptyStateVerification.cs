@@ -43,7 +43,7 @@ public sealed partial class MainWindow
             var encoder=await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId,stream);
             encoder.SetPixelData(BitmapPixelFormat.Bgra8,BitmapAlphaMode.Premultiplied,(uint)bitmap.PixelWidth,(uint)bitmap.PixelHeight,96,96,(await bitmap.GetPixelsAsync()).ToArray());await encoder.FlushAsync();
         }
-        if(BrowserEmptyState.Visibility!=Visibility.Visible||BrowserEmptyOpen.Visibility!=Visibility.Visible||BrowserEmptyTitle.Text!="从一个文件夹开始")throw new InvalidOperationException("首次启动没有目录入口。");
+        if(BrowserEmptyState.Visibility!=Visibility.Visible||BrowserEmptyOpen.Visibility!=Visibility.Visible||BrowserEmptyTitle.Text!="从一个目录开始")throw new InvalidOperationException("首次启动没有目录入口。");
         await Capture("welcome");
         var content=(FrameworkElement)BrowserEmptyState.Content;
         foreach(double width in new[]{260d,520d})
@@ -106,7 +106,7 @@ public sealed partial class MainWindow
         // Presentation-only scan/cancel states: no fabricated catalog or progress.
         var priorScan=scanTask;var pendingScan=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         scanTask=pendingScan.Task;UpdateBrowserEmptyState();
-        if(BrowserEmptyTitle.Text!="正在扫描子文件夹")throw new InvalidOperationException("活动扫描被显示为已完成的空结果。");
+        if(BrowserEmptyTitle.Text!="正在扫描子目录")throw new InvalidOperationException("活动扫描被显示为已完成的空结果。");
         CancelScan(this,new RoutedEventArgs());
         if(BrowserEmptyTitle.Text!="扫描已停止")throw new InvalidOperationException("停止后仍提示等待扫描。");
         pendingScan.TrySetResult();scanTask=priorScan;

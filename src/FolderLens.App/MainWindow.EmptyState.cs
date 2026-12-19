@@ -70,7 +70,7 @@ public sealed partial class MainWindow
         }
         else if(replacingRoot||queryBusy||scanTask is {IsCompleted:false}&&!scanStop.IsCancellationRequested)
         {
-            BrowserEmptyTitle.Text=activeBackgroundScan is {} currentScan&&scanScheduler.IsWaiting(currentScan.RootId)?"正在安排此目录的扫描":replacingRoot?"正在打开目录":scanTask is {IsCompleted:false}?"正在扫描子目录":"正在查找符合条件的文件";
+            BrowserEmptyTitle.Text=activeBackgroundScan is {} currentScan&&scanScheduler.IsWaiting(currentScan.RootId)?"正在安排此目录的扫描":replacingRoot?"正在打开目录":scanTask is {IsCompleted:false}?(OrdinaryDirectory?"正在扫描当前目录":"正在扫描子目录"):"正在查找符合条件的文件";
             BrowserEmptyDescription.Text="首批文件准备好后会自动显示，随后继续加载。";
             BrowserEmptyDetail.Text=ScanStatusDescription();
         }
