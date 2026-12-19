@@ -121,6 +121,10 @@
         "exclude"
       ]
     },
+    "hidePairedRaw": {
+      "type": "boolean",
+      "default": false
+    },
     "animation": {
       "enum": [
         "any",

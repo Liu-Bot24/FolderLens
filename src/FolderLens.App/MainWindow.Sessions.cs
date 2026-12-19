@@ -51,7 +51,7 @@ public sealed partial class MainWindow
             advanced=filter;folderGrouping=filter.Grouping;UpdateGroupingButton();Search.Text=filter.NamePathQuery;SetFormatChoices(filter);
             string category=FileCategories.FromFilter(filter);
             SelectTag(Category,category);UpdateSortOptions();ApplyDetailColumns();SelectTag(RawMode,filter.Raw);SelectTag(AnimationMode,filter.Animation);SelectTag(SortField,FolderLens.Core.BrowserSortOptions.IsApplicable(category,filter.Sort.Field)?filter.Sort.Field:"name");
-            ShowHidden.IsChecked=filter.ShowHidden;PendingView.IsChecked=filter.IncludePending;browseDepth=filter.Recursive?filter.MaxFolderLevels:1;UpdateBrowseDepthLabel();sortDescending=filter.Sort.Direction=="desc";
+            HidePairedRaw.IsChecked=filter.HidePairedRaw;ShowHidden.IsChecked=filter.ShowHidden;PendingView.IsChecked=filter.IncludePending;browseDepth=filter.Recursive?filter.MaxFolderLevels:1;UpdateBrowseDepthLabel();sortDescending=filter.Sort.Direction=="desc";
             MinSize.Value=filter.Ranges.TryGetValue("logicalBytes",out var size)?size.Min/1048576.0??double.NaN:double.NaN;MaxSize.Value=size?.Max/1048576.0??double.NaN;
             SyncDimensionMinima(filter);
         }

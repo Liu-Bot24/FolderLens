@@ -154,6 +154,7 @@ public sealed partial class MainWindow
             if(arguments.Contains("--verify-functional-count")){await VerifyFunctionalCount(source,report,false);return;}
             if(arguments.Contains("--verify-functional-count-failure")){await VerifyFunctionalCount(source,report,true);return;}
             if(arguments.Contains("--verify-filter-panel")){await VerifyFilterPanelLayout(report);return;}
+            if(arguments.Contains("--verify-raw-pairs")){await VerifyRawPairs(source,report);return;}
             if(arguments.Contains("--verify-thumbnail-priority")){await VerifyThumbnailPriority(source,report);return;}
             if(arguments.Contains("--verify-viewport-loading")){await VerifyViewportLoading(source,report);return;}
             if(arguments.Contains("--verify-scroll-offset")){await VerifyScrollOffsetAndFolderHeader(source,report);return;}

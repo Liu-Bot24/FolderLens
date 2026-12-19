@@ -40,7 +40,7 @@ internal static class CapabilityProbe
             finally{if(File.Exists(output))File.Delete(output);}
         }
         int? abi=null;string? rawError=null;try{abi=checked((int)RawDecoder.Abi());if(abi!=1)rawError="AbiMismatch";}catch(Exception ex){rawError=ex.GetType().Name;}
-        foreach(string format in new[]{"arw","dng","cr2","cr3","nef","raf","rw2","orf","pef"})results.Add(new(format,"LibRaw / RawBridge",abi==1,"NOT_RUN",null,rawError));
+        foreach(string format in FolderLens.Core.FileKinds.Raw.Select(ext=>ext[1..]).Order(StringComparer.Ordinal))results.Add(new(format,"LibRaw / RawBridge",abi==1,"NOT_RUN",null,rawError));
         return new(WorkerProtocol.BuildId,$"{NetVips.NetVips.Version(0)}.{NetVips.NetVips.Version(1)}.{NetVips.NetVips.Version(2)}",MagickNET.Version,abi,DateTimeOffset.UtcNow,results);
     }
     public static void GenerateFixtures(string directory)

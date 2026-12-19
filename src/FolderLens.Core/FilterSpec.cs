@@ -41,6 +41,8 @@ public sealed record FilterSpec
     public string[] Kinds { get; init; } = ["image"];
     public string[] Formats { get; init; } = [];
     public string Raw { get; init; } = "any";
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HidePairedRaw { get; init; }
     public string Animation { get; init; } = "any";
     public bool ShowHidden { get; init; }
     // Serialized v1 name retained for compatibility: true selects Pending only.

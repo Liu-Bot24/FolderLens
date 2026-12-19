@@ -221,7 +221,7 @@ public sealed partial class MainWindow
     private async Task ResetBrowserFilters()
     {
         includedCollectionIds=[];excludedCollectionIds=[];UpdateCollectionFilterLabel();
-        suppressFilters=true;advanced=null;Search.Text="";SetFormatChoices(new());RawMode.SelectedIndex=0;AnimationMode.SelectedIndex=0;ShowHidden.IsChecked=false;PendingView.IsChecked=false;
+        suppressFilters=true;advanced=null;Search.Text="";SetFormatChoices(new());RawMode.SelectedIndex=0;HidePairedRaw.IsChecked=false;AnimationMode.SelectedIndex=0;ShowHidden.IsChecked=false;PendingView.IsChecked=false;
         MinSize.Value=MaxSize.Value=double.NaN;MinWidth.Text=MinHeight.Text="";suppressFilters=false;FilterFlyout.Hide();await ApplyBrowserFilters();
     }
     private string? BrowserParentDirectory=>activeCollectionId is null&&browserRootReady&&rootId.Length>0&&root.Length>0

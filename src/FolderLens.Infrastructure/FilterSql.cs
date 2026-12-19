@@ -77,10 +77,30 @@ public static class FilterSql
             }
         }
         Set("f.format_id",filter.Formats,"identity");
-        if(filter.Raw!="any")
+        if(filter.Raw!="any"||filter.HidePairedRaw)
         {
             string extensionRaw=$"lower(f.extension) IN ({string.Join(',',FileKinds.Raw.OrderBy(value=>value).Select(value=>Param(value.ToLowerInvariant())))})";
-            Known(filter.Raw=="only"?$"f.kind='image' AND COALESCE(f.is_raw,{extensionRaw})=1":$"f.kind<>'image' OR COALESCE(f.is_raw,{extensionRaw})=0");
+            string raw=$"(f.kind='image' AND COALESCE(f.is_raw,{extensionRaw})=1)";
+            if(filter.Raw!="any")Known(filter.Raw=="only"?raw:"NOT "+raw);
+            if(filter.HidePairedRaw&&filter.Raw!="exclude")
+            {
+                // Build the set of eligible JPEG locations just once per query.
+                // '/' cannot be part of a Windows filename. Use invariant folding
+                // rather than SQLite's ASCII-only NOCASE for the filename stem.
+                string scope=filter.CollectionId is {} group
+                    ?$"((SELECT location_id FROM DirectoryLocationBindings WHERE directory_id=j.directory_id),j.location_key) IN (SELECT directory_location_id,location_key FROM CollectionMembers WHERE collection_id={Param(group)})"
+                    :$"j.root_id={Param(filter.RootId)}";
+                if(filter.CollectionId is null&&filter.ObservedRootEpoch is {} active)
+                    scope+=$" AND j.last_seen_scan_id IN (SELECT scan_id FROM ScanRuns WHERE root_id={Param(filter.RootId)} AND root_epoch={Param(active)})";
+                if(!filter.ShowHidden)scope+=" AND (j.file_attributes & 2)=0";
+                string Stem(string alias)
+                {
+                    string folder=filter.CollectionId is null?$"{alias}.directory_id":
+                        $"(SELECT location_id FROM DirectoryLocationBindings WHERE directory_id={alias}.directory_id)";
+                    return $"{folder}||'/'||lens_fold(substr({alias}.name,1,length({alias}.name)-length({alias}.extension)))";
+                }
+                Known($"NOT {raw} OR ({Stem("f")}) NOT IN (SELECT {Stem("j")} FROM Files j WHERE {scope} AND j.entry_state='present' AND j.kind='image' AND lower(j.extension) IN ('.jpg','.jpeg'))");
+            }
         }
 
         if (filter.Animation != "any") { Known("f.kind='image'"); Nullable("f.is_animated",$"f.is_animated={(filter.Animation == "animated" ? 1 : 0)}","animation"); }

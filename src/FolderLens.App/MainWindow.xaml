@@ -346,6 +346,7 @@
                       <TextBox x:Name="MinWidth" Grid.Row="4" Header="最小宽度 · px" InputScope="Number" />
                       <TextBox x:Name="MinHeight" Grid.Row="4" Grid.Column="1" Header="最小高度 · px" InputScope="Number" />
                       <CheckBox x:Name="ShowHidden" Grid.Row="5" Content="显示隐藏文件" />
+                      <CheckBox x:Name="HidePairedRaw" Grid.Row="5" Grid.Column="1" Content="隐藏与 JPG 同名的 RAW" ToolTipService.ToolTip="同一文件夹内有同名 JPG 或 JPEG 时隐藏 RAW，未配对的照片仍显示" />
                       <CheckBox x:Name="PendingView" Grid.Row="6" Content="仅显示尚未判定的文件" ToolTipService.ToolTip="仅显示尺寸、格式等信息尚未读全、暂时无法判断是否符合筛选条件的文件；已确认匹配的文件不显示" />
                       <Button x:Name="CollectionFilterButton" Grid.Row="6" Grid.Column="1" Content="收藏标签：不限" Click="ConfigureCollectionFilter" HorizontalAlignment="Stretch" />
                     </Grid>

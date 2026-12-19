@@ -89,6 +89,64 @@ public sealed partial class MainWindow
         report["automaticExtensions"]=all.Select(item=>item.Label).ToArray();report["multiSelectAndClear"]=true;
         report["categoryAndSavedFilter"]=true;report["status"]="PASS";
     }
+    private async Task VerifyRawPairs(string source,Dictionary<string,object> report)
+    {
+        var folder=Path.Combine(source,"pairs");Directory.CreateDirectory(folder);
+        foreach(string name in new[]{"holiday.ARW","Holiday.JPEG","landscape.sr2"})
+            await File.WriteAllBytesAsync(Path.Combine(folder,name),[3,7,9]);
+        await OpenRoot(folder);if(scanTask is not null)await scanTask;await RefreshQuery();
+        if(results?.Count!=3||HidePairedRaw.IsChecked==true)throw new InvalidOperationException("默认筛选未保留所有相机文件。");
+        HidePairedRaw.IsChecked=true;await ApplyBrowserFilters();
+        var filter=CurrentFilter();
+        if(!filter.HidePairedRaw||results?.Count!=2||!ActiveFilterSummary.Text.Contains("同名"))throw new InvalidOperationException("配对筛选未生效。");
+        await ResetBrowserFilters();
+        if(HidePairedRaw.IsChecked==true||results?.Count!=3)throw new InvalidOperationException("清除筛选没有恢复 RAW。");
+        ApplySavedFilter(filter);await ApplyBrowserFilters();
+        if(HidePairedRaw.IsChecked!=true||results?.Count!=2)throw new InvalidOperationException("保存的配对筛选未恢复。");
+        var styles=new List<object>();
+        foreach(string style in new[]{"native","soft","glass"})
+        foreach(var theme in new[]{ElementTheme.Light,ElementTheme.Dark})
+        {
+            ApplyAppearance(new(style));Shell.RequestedTheme=theme;Shell.UpdateLayout();
+            FilterFlyout.ShowAt(QuickFiltersButton);
+            await WaitUntil(()=>FilterPanel.IsLoaded&&FilterPanel.ActualWidth>0,TimeSpan.FromSeconds(3));
+            await Task.Delay(160);FilterPanel.UpdateLayout();
+            if(ShowHidden.FontSize!=HidePairedRaw.FontSize||HidePairedRaw.ActualWidth<=0||HidePairedRaw.ActualTheme!=theme)
+                throw new InvalidOperationException("筛选项外观与面板不一致。");
+            styles.Add(new{style,theme=theme.ToString(),HidePairedRaw.FontSize,HidePairedRaw.ActualWidth});
+            FilterFlyout.Hide();await WaitUntil(()=>!FilterPanel.IsLoaded,TimeSpan.FromSeconds(3));
+        }
+        // RenderTargetBitmap cannot read the popup's separate composition tree.
+        // Capture its actual content after the live popup and input checks above.
+        FilterFlyout.Content=null;
+        var host=new Border{Child=FilterPanel,Padding=new Thickness(12),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top};
+        Grid.SetRowSpan(host,10);Grid.SetColumnSpan(host,10);Shell.Children.Add(host);
+        try
+        {
+            foreach(string style in new[]{"native","soft","glass"})
+            foreach(var theme in new[]{ElementTheme.Light,ElementTheme.Dark})
+            {
+                ApplyAppearance(new(style));Shell.RequestedTheme=theme;
+                FilterPanel.Width=520;FilterPanel.MaxHeight=620;Shell.UpdateLayout();await Task.Delay(60);
+                host.Background=BrowserStatusBar.Background;await WaitUntil(()=>host.ActualWidth>0&&FilterPanel.IsLoaded,TimeSpan.FromSeconds(3));
+                await SaveVerificationSurface(host,$"pairs-{style}-{theme}");
+            }
+            FilterPanel.Width=360;FilterPanel.MaxHeight=320;Shell.UpdateLayout();
+            FilterFieldsScroll.ChangeView(null,FilterFieldsScroll.ScrollableHeight,null,true);await Task.Delay(80);
+            await SaveVerificationSurface(host,"pairs-narrow");
+        }
+        finally{Shell.Children.Remove(host);host.Child=null;FilterFlyout.Content=FilterPanel;}
+        report["styles"]=styles;report["status"]="PASS";
+    }
+    private async Task SaveVerificationSurface(FrameworkElement surface,string name)
+    {
+        var bitmap=new RenderTargetBitmap();await bitmap.RenderAsync(surface);
+        if(bitmap.PixelWidth==0||bitmap.PixelHeight==0)throw new InvalidOperationException("控件尚未呈现。");
+        using var file=File.Create(Path.Combine(dataDirectory,name+".png"));using var stream=file.AsRandomAccessStream();
+        var encoder=await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId,stream);
+        encoder.SetPixelData(BitmapPixelFormat.Bgra8,BitmapAlphaMode.Premultiplied,(uint)bitmap.PixelWidth,(uint)bitmap.PixelHeight,96,96,(await bitmap.GetPixelsAsync()).ToArray());
+        await encoder.FlushAsync();
+    }
     private async Task VerifyFilterPanelLayout(Dictionary<string,object> report)
     {
         FilterFlyout.Content=null;FilterPanel.Background=(Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"];Grid.SetRowSpan(FilterPanel,10);Grid.SetColumnSpan(FilterPanel,10);

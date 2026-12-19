@@ -57,7 +57,7 @@ internal sealed class StaticDecoder : IDisposable
     {
         path=file;source=SourceReadStream.Open(file,RecordSourceFailure);
         string ext=Path.GetExtension(file).ToLowerInvariant();
-        IsRaw=new[]{".arw",".dng",".cr2",".cr3",".nef",".raf",".rw2",".orf",".pef"}.Contains(ext);
+        IsRaw=FolderLens.Core.FileKinds.Raw.Contains(ext);
         try
         {
             observation=FileReadObservation.Read(source.SafeFileHandle);
