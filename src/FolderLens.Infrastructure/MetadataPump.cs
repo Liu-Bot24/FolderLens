@@ -11,14 +11,20 @@ public sealed class MetadataPump(CatalogStore catalog,WorkerClient worker,MediaT
     private readonly SemaphoreSlim runGate=new(1,1);
     public Task FillGeometry(string rootId,string root,long epoch,IProgress<long>? progress,CancellationToken cancellation)=>Fill(rootId,root,epoch,progress,false,cancellation);
     public Task FillAll(string rootId,string root,long epoch,IProgress<long>? progress,CancellationToken cancellation,string? collectionId=null,bool observedOnly=false,FilterSpec? filter=null,string? entryId=null,bool readDetails=true)=>Fill(rootId,root,epoch,progress,true,cancellation,collectionId,observedOnly,filter,entryId,readDetails);
-    private async Task Fill(string rootId,string root,long epoch,IProgress<long>? progress,bool includeMedia,CancellationToken cancellation,string? collectionId=null,bool observedOnly=false,FilterSpec? filter=null,string? entryId=null,bool readDetails=true)
+    public Task<long> Classify(string rootId,string root,long epoch,FilterSpec filter,WorkerClient textWorker,CancellationToken cancellation,
+        IProgress<long>? progress=null) =>
+        MetadataDemand.ForClassification(filter)
+            ?Fill(rootId,root,epoch,progress,true,cancellation,filter.CollectionId,true,filter,readDetails:false,classification:textWorker)
+            :Task.FromResult(0L);
+    private async Task<long> Fill(string rootId,string root,long epoch,IProgress<long>? progress,bool includeMedia,CancellationToken cancellation,string? collectionId=null,bool observedOnly=false,FilterSpec? filter=null,string? entryId=null,bool readDetails=true,WorkerClient? classification=null)
     {
         if(includeMedia && media is null)throw new InvalidOperationException("视频与音频信息组件尚未配置。");
         await runGate.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
             await using var sourceProbe=new SourceFileProbe(scanExecutable);
-            long completed=0;string after="";
+            long completed=0,changed=0;string after="";
+            bool classifyText=classification is not null&&filter!.Kinds.Contains("text");
             while(true)
             {
                 // Relinquish the writer while a long read lease approaches its WAL/time
@@ -33,6 +39,21 @@ public sealed class MetadataPump(CatalogStore catalog,WorkerClient worker,MediaT
                         AND entry_id>$after AND entry_state='present' AND hydration_state='local'
                         AND ($observed=0 OR last_seen_scan_id IN(SELECT scan_id FROM ScanRuns WHERE root_id=$root AND root_epoch=$epoch))
                         AND EXISTS(SELECT 1 FROM Roots r WHERE r.root_id=f.root_id AND r.root_epoch=$epoch)
+                        """;
+                    if(classification is not null)
+                    {
+                        string candidate=classifyText
+                            ?"f.kind='other' AND f.extension='' AND f.logical_bytes>0"
+                            :"f.kind='video' AND f.extension IN ('.mp4','.mov','.m4v')";
+                        cmd.CommandText+=$"""
+                             AND f.kind_confidence='extension' AND {candidate}
+                             AND NOT EXISTS(SELECT 1 FROM FieldStates fs WHERE fs.entry_id=f.entry_id AND fs.source_version=f.file_version
+                                AND fs.field_group=$probe AND (fs.state IN ('ready','unsupported') OR (fs.state='failed' AND fs.retry_after_utc_ticks>$now)))
+                            """;
+                        cmd.Parameters.AddWithValue("$probe",classifyText?"identity":"media");
+                    }
+                    else cmd.CommandText+="""
+
                         AND (kind='image' OR ($media=1 AND kind IN ('video','audio')))
                         AND (
                             (kind='image' AND (NOT EXISTS(SELECT 1 FROM FieldStates fs WHERE fs.entry_id=f.entry_id AND fs.field_group='imageGeometry' AND fs.source_version=f.file_version AND (fs.state IN ('ready','unsupported') OR (fs.state='failed' AND fs.retry_after_utc_ticks>$now)))
@@ -42,8 +63,9 @@ public sealed class MetadataPump(CatalogStore catalog,WorkerClient worker,MediaT
                                 OR NOT EXISTS(SELECT 1 FROM FieldStates fs WHERE fs.entry_id=f.entry_id AND fs.field_group='imageColor' AND fs.source_version=f.file_version AND (fs.state IN ('ready','unsupported') OR (fs.state='failed' AND fs.retry_after_utc_ticks>$now)))))
                             OR (kind IN ('video','audio') AND (NOT EXISTS(SELECT 1 FROM FieldStates fs WHERE fs.entry_id=f.entry_id AND fs.field_group='media' AND fs.source_version=f.file_version AND (fs.state IN ('ready','unsupported') OR (fs.state='failed' AND fs.retry_after_utc_ticks>$now)))
                                 OR NOT EXISTS(SELECT 1 FROM FieldStates fs WHERE fs.entry_id=f.entry_id AND fs.field_group='captureTime' AND fs.source_version=f.file_version AND (fs.state IN ('ready','unsupported') OR (fs.state='failed' AND fs.retry_after_utc_ticks>$now)))))
-                        ) ORDER BY entry_id LIMIT 256
+                        )
                         """;
+                    cmd.CommandText+=" ORDER BY entry_id LIMIT 256";
                     cmd.Parameters.AddWithValue("$observed",observedOnly&&collectionId is null?1:0);cmd.Parameters.AddWithValue("$root",rootId);cmd.Parameters.AddWithValue("$epoch",epoch);cmd.Parameters.AddWithValue("$after",after);cmd.Parameters.AddWithValue("$media",includeMedia?1:0);cmd.Parameters.AddWithValue("$now",DateTime.UtcNow.Ticks);
                     cmd.Parameters.AddWithValue("$collection",collectionId??(object)DBNull.Value);
                     if(collectionId is not null)cmd.CommandText=cmd.CommandText.Replace("WHERE root_id=$root","WHERE ((SELECT location_id FROM DirectoryLocationBindings WHERE directory_id=f.directory_id),location_key) IN(SELECT directory_location_id,location_key FROM CollectionMembers WHERE collection_id=$collection)").Replace("AND r.root_epoch=$epoch","");
@@ -55,7 +77,11 @@ public sealed class MetadataPump(CatalogStore catalog,WorkerClient worker,MediaT
                     }
                     if(filter is not null)
                     {
-                        CatalogStore.RegisterFunctions(c);var query=FilterSql.Build(filter);
+                        CatalogStore.RegisterFunctions(c);
+                        // A pure audio MP4 still has video as its provisional kind;
+                        // a text file without a suffix starts out as other. Apply
+                        // all remaining filters before touching source bytes.
+                        var query=FilterSql.Build(classification is null?filter:filter with{Kinds=[]});
                         cmd.CommandText=cmd.CommandText.Replace("ORDER BY entry_id LIMIT 256",$"AND ({query.CandidateExpression}) AND ({query.StateExpression})<>'NoMatch' ORDER BY entry_id LIMIT 256");
                         foreach(var parameter in query.Parameters)cmd.Parameters.AddWithValue(parameter.Key,parameter.Value);
                     }
@@ -87,7 +113,13 @@ public sealed class MetadataPump(CatalogStore catalog,WorkerClient worker,MediaT
                         double remaining=300-System.Diagnostics.Stopwatch.GetElapsedTime(observation.Timestamp).TotalMilliseconds;
                         if(remaining>0)await Task.Delay(TimeSpan.FromMilliseconds(remaining),cancellation).ConfigureAwait(false);
                         if(await sourceProbe.Read(path,cancellation).ConfigureAwait(false)!=before)throw new IOException("FileChanged");
-                        if(entry.Kind=="image")
+                        if(classifyText)
+                        {
+                            var context=new RequestContext(entry.RootId,entry.Epoch,1,1,entry.Version,1);
+                            if(await ExtensionlessText.Probe(catalog,classification!,context,entry.Id,path,before,sourceProbe,cancellation).ConfigureAwait(false))
+                            {changed++;progress?.Report(changed);}
+                        }
+                        else if(entry.Kind=="image")
                         {
                             var reply=await worker.Request(path,"probe",new(entry.RootId,entry.Epoch,1,1,entry.Version,1),new(ReadDetails:readDetails),cancellation,before).ConfigureAwait(false);
                             var metadata=reply.Message.Metadata?.ValueKind==System.Text.Json.JsonValueKind.Object?reply.Message.Metadata.Value:throw new InvalidDataException("ProbeFailed");
@@ -99,7 +131,9 @@ public sealed class MetadataPump(CatalogStore catalog,WorkerClient worker,MediaT
                         {
                             var metadata=await media!.Probe(path,cancellation,priority).ConfigureAwait(false);
                             if(await sourceProbe.Read(path,cancellation).ConfigureAwait(false)!=before)throw new IOException("FileChanged");
-                            await catalog.ApplyMediaMetadata(entry.Id,entry.Version,entry.RootId,entry.Epoch,metadata,"ffprobe-v1",cancellation).ConfigureAwait(false);
+                            bool applied=await catalog.ApplyMediaMetadata(entry.Id,entry.Version,entry.RootId,entry.Epoch,metadata,"ffprobe-v1",cancellation).ConfigureAwait(false);
+                            if(classification is not null&&applied&&metadata.VideoStream is null&&metadata.VideoCodec is null)
+                            {changed++;progress?.Report(changed);}
                             if(metadata.Details is {} details)await catalog.ApplyFileDetails(entry.Id,entry.Version,entry.RootId,entry.Epoch,details,"ffprobe-v1",cancellation).ConfigureAwait(false);
                         }
                     }
@@ -113,11 +147,12 @@ public sealed class MetadataPump(CatalogStore catalog,WorkerClient worker,MediaT
                     catch(Exception ex) when(ex is not OperationCanceledException)
                     {
                         string error=ex is TimeoutException or InvalidDataException {Message:"Timeout"}?"Timeout":ex is UnauthorizedAccessException?"AccessDenied":ex is IOException {Message:"FileChanged"} or InvalidDataException {Message:"FileChanged"}?"FileChanged":ex is FileNotFoundException?"NotFound":ex is InvalidDataException {Message:"UnsupportedCodec"}?"UnsupportedCodec":"ProbeFailed";
-                        await catalog.MarkMetadataFailure(entry.Id,entry.Version,entry.RootId,entry.Epoch,entry.Kind=="image"?(readDetails?["identity","imageGeometry","animation","captureTime","imageColor"]:["identity","imageGeometry","animation"]):["identity","media","imageGeometry","captureTime"],error,error=="UnsupportedCodec",cancellation).ConfigureAwait(false);
+                        await catalog.MarkMetadataFailure(entry.Id,entry.Version,entry.RootId,entry.Epoch,classifyText?["identity"]:entry.Kind=="image"?(readDetails?["identity","imageGeometry","animation","captureTime","imageColor"]:["identity","imageGeometry","animation"]):["identity","media","imageGeometry","captureTime"],error,error=="UnsupportedCodec",cancellation).ConfigureAwait(false);
                     }
-                    progress?.Report(++completed);
+                    if(classification is null)progress?.Report(++completed);
                 }
             }
+            return changed;
         }
         finally {runGate.Release();}
     }

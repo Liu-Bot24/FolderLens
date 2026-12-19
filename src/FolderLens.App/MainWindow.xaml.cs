@@ -74,7 +74,7 @@ public sealed partial class MainWindow : Window
     private JsonElement pendingAnimationData;
     private int imagePage,imagePageCount=1;
     private int? requestedImagePage;
-    private WorkerClient? contentWorker;
+    private WorkerClient? contentWorker,classificationWorker;
     private WebView2? markdown;
     private readonly Dictionary<string,byte[]> markdownImages=[];
     private string? textEncoding;
@@ -155,6 +155,7 @@ public sealed partial class MainWindow : Window
             StartupStage("providerIdentity");
             capabilityTask=ReadRuntimeCapabilities();
             string contentExecutable=Path.Combine(AppContext.BaseDirectory,"content-worker","FolderLens.Content.Worker.exe");var contentRoot=new DirectoryInfo(AppContext.BaseDirectory);while(contentRoot is not null&&!File.Exists(Path.Combine(contentRoot.FullName,"FolderLens.slnx")))contentRoot=contentRoot.Parent;if(!deployedVerification&&!File.Exists(contentExecutable)&&contentRoot is not null)contentExecutable=Path.Combine(contentRoot.FullName,"src","FolderLens.Content.Worker","bin","Release","net10.0-windows10.0.26100.0","win-x64","FolderLens.Content.Worker.exe");contentWorker=new(contentExecutable,Path.Combine(RuntimeDataDirectory,"temp","markdown"));textThumbnailWorker=new(contentExecutable,Path.Combine(RuntimeDataDirectory,"temp","text-thumbnails"),WorkerPriority.Visible);
+            classificationWorker=new(contentExecutable,Path.Combine(RuntimeDataDirectory,"temp","classification"),WorkerPriority.Metadata);
             verificationComponents["content"]=Path.GetRelativePath(AppContext.BaseDirectory,contentExecutable);
             verificationComponents["scan"]=Path.GetRelativePath(AppContext.BaseDirectory,ScanWorkerClient.FindExecutable()??Path.Combine(AppContext.BaseDirectory,"scan-worker","FolderLens.Scan.Worker.exe"));
             string native=Path.Combine(AppContext.BaseDirectory,"native","ffmpeg");var project=new DirectoryInfo(AppContext.BaseDirectory);while(project is not null&&!File.Exists(Path.Combine(project.FullName,"FolderLens.slnx")))project=project.Parent;if(!deployedVerification&&!Directory.Exists(native)&&project is not null)native=Path.Combine(project.FullName,"native","ffmpeg");media=new(Path.Combine(native,"ffprobe.exe"),Path.Combine(native,"ffmpeg.exe"));
@@ -803,6 +804,23 @@ public sealed partial class MainWindow : Window
             verifyPreviewStage?.Invoke("properties");
             bool cloud=selectedProperties.HydrationState=="placeholder"&&!approvedCloud.Contains(CloudKey(row));cloudPreviewButton!.Visibility=cloud?Visibility.Visible:Visibility.Collapsed;
             if(cloud){QualityLabel.Text="此文件仅在线，读取前需要确认。";ClearImage();return;}
+            if(row.Kind=="other"&&!Path.HasExtension(row.Name)&&properties.HydrationState=="local"&&
+                !properties.FieldStates.ContainsKey("identity")&&Stamp(row) is {} inputStamp)
+            {
+                // Opening an extensionless file from All Files must not require
+                // a detour through the Text category or a global content scan.
+                try
+                {
+                    var context=new RequestContext(SourceRootId(row),SourceRootEpoch(row),generation,current,row.Item!.Version,1);
+                    if(await ExtensionlessText.Probe(catalog!,textThumbnailWorker!,context,row.Item.EntryId,SourcePath(row),inputStamp,prefetchSourceProbe,token))
+                    {
+                        var updated=await ResolveRow(row,rootId,token);
+                        if(current==selection)selectedProperties=updated;
+                    }
+                }
+                catch(InvalidDataException){ /* Unrecognized binary content stays in Other. */ }
+                if(current!=selection||token.IsCancellationRequested)return;
+            }
             await RenderSelectedContent(row,current,token);
             rendered=current==selection&&!token.IsCancellationRequested&&previewReadySelection==current;
             UpdateViewerInformation();
@@ -1628,7 +1646,7 @@ public sealed partial class MainWindow : Window
             if(catalog is not null&&resultHandle is {} displayed){resultHandle=null;await Cleanup(()=>catalog.ReleaseSnapshot(displayed.Id));}
             if(verifyClosingState is not null)await Cleanup(verifyClosingState);
             await Cleanup(()=>prefetchSourceProbe.DisposeAsync().AsTask());
-            foreach(var worker in new[]{prefetchWorker,previewWorker,thumbnailWorker,secondThumbnailWorker,metadataWorker,contentWorker,textThumbnailWorker}.Concat(extraThumbnailWorkers))if(worker is not null)await Cleanup(()=>worker.DisposeAsync().AsTask());
+            foreach(var worker in new[]{prefetchWorker,previewWorker,thumbnailWorker,secondThumbnailWorker,metadataWorker,contentWorker,textThumbnailWorker,classificationWorker}.Concat(extraThumbnailWorkers))if(worker is not null)await Cleanup(()=>worker.DisposeAsync().AsTask());
             if(thumbnailCache is not null)await Cleanup(()=>thumbnailCache.DisposeAsync().AsTask());
             if(browsingStorage is not null&&markdownRuntimeRetirement.IsCompletedSuccessfully)await Cleanup(()=>browsingStorage.DisposeAsync().AsTask());
             else if(catalog is not null){await Cleanup(()=>catalog.DisposeAsync().AsTask());if(browsingStorage is not null)RecordWebView("MarkdownRuntime not retired; retaining temporary session directory");}

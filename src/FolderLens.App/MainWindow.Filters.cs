@@ -59,7 +59,7 @@ public sealed partial class MainWindow
     {
         if(closing||scanStop.IsCancellationRequested)return Task.CompletedTask;
         if(!TrySubmittedBrowserFilter(out var filter))return Task.CompletedTask;
-        if(!explicitRequest&&!MetadataDemand.ForQuery(filter)){if(!explicitMetadataPending)metadataRefreshPending=false;return Task.CompletedTask;}
+        if(!explicitRequest&&!MetadataDemand.ForQuery(filter)&&!MetadataDemand.ForClassification(filter)){if(!explicitMetadataPending)metadataRefreshPending=false;return Task.CompletedTask;}
         explicitMetadataPending|=explicitRequest;metadataRefreshPending=true;
         return metadataTask is {IsCompleted:false}?metadataTask:metadataTask=DrainMetadataRefresh();
     }
@@ -78,12 +78,30 @@ public sealed partial class MainWindow
         using var operation=browserWork.Enter();if(operation is null||closing)return;
         if(catalog is null||catalog.BrowsingBudgetReached||metadataWorker is null||media is null||rootId.Length==0)return;string activeId=rootId;long revision=rootChangeVersion;var token=scanStop.Token;
         using var demand=CancellationTokenSource.CreateLinkedTokenSource(token,metadataDemandStop.Token);token=demand.Token;
-        if(!TrySubmittedBrowserFilter(out var filter)||!explicitRequest&&!MetadataDemand.ForQuery(filter))return;
+        if(!TrySubmittedBrowserFilter(out var filter)||!explicitRequest&&!MetadataDemand.ForQuery(filter)&&!MetadataDemand.ForClassification(filter))return;
         bool Current()=>activeId==rootId&&revision==rootChangeVersion&&!closing&&!token.IsCancellationRequested;
         try
         {
             if(verifyVideoMetadataBarrier is not null)await verifyVideoMetadataBarrier(token);
-            await new FolderLens.Infrastructure.MetadataPump(catalog,metadataWorker,media).FillAll(activeId,root,epoch,null,token,activeCollectionId,observedOnly:true,filter:filter,readDetails:explicitRequest||filter.Sort.Field=="captured"||filter.Dates.Any(date=>date.Field=="captured"));
+            var pump=new FolderLens.Infrastructure.MetadataPump(catalog,metadataWorker,media);
+            long changes=0;
+            if(MetadataDemand.ForClassification(filter)&&classificationWorker is not null)
+            {
+                var started=System.Diagnostics.Stopwatch.StartNew();
+                bool done=false;
+                var progress=new Progress<long>(count=>
+                {
+                    if(done||!Current()||queryBusy||BrowserSequenceLocked||restoringView||!ReferenceEquals(submittedBrowserFilter,filter))return;
+                    if(count>1&&started.ElapsedMilliseconds<1200)return;
+                    started.Restart();
+                    _=RefreshQuery(preserveViewport:true,scanPreview:true);
+                });
+                try{changes=await pump.Classify(activeId,root,epoch,filter,classificationWorker,token,progress);}
+                finally{done=true;}
+            }
+            if(!explicitRequest&&!MetadataDemand.ForQuery(filter)&&changes==0)return;
+            if(explicitRequest||MetadataDemand.ForQuery(filter))
+                await pump.FillAll(activeId,root,epoch,null,token,activeCollectionId,observedOnly:true,filter:filter,readDetails:explicitRequest||filter.Sort.Field=="captured"||filter.Dates.Any(date=>date.Field=="captured"));
             if(Current())
             {
                 // Cover readiness does not imply that catalog metadata was ready when
