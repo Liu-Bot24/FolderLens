@@ -224,18 +224,34 @@ public sealed partial class MainWindow
     private async Task VerifySlideError(string directory,Dictionary<string,object> report)
     {
         await OpenRoot(directory);if(metadataTask is not null)await metadataTask;await RefreshQuery();
-        var baseline=results!;var items=await catalog!.ReadPage(resultHandle!.Id,0,2);ClearResultSelection();selected=null;
+        await WaitUntil(()=>!queryBusy&&!browserMovementPending,TimeSpan.FromSeconds(5));
+        var baseline=results!;var items=await catalog!.ReadPage(resultHandle!.Id,0,256);
+        if(items.Count!=baseline.Count||items.Count<2)throw new InvalidOperationException("验证需要完整单页夹具。");
+        ClearResultSelection();selected=null;
         var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var source=new VirtualResults(2,async(_,token)=>{entered.TrySetResult();await release.Task.WaitAsync(token);throw new IOException("Controlled old read failure");});
+        // Only the first foreground selection is the controlled stale request.
+        // Other consumers (including off-screen layout) must not open this gate.
+        bool delivered=false;
+        // The projection must have the same size as its real snapshot even if a
+        // directory notification arrives during the first image decode.
+        using var source=new VirtualResults(items.Count,(_,_)=>Task.FromResult(items),async(_,_)=>{
+            entered.TrySetResult();
+            await release.Task; // deliberately model a provider returning an error after cancellation
+            delivered=true;
+            throw new IOException("Controlled old read failure");
+        });
         var b=(FileRow)source[1]!;b.Fill(items[1]);results=source;BindBrowserResults(source,[]);
-        slideShow=false;ToggleSlideshow(this,new RoutedEventArgs());await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        slideShow=false;var oldStart=ToggleSlideshowCore();await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
         ToggleSlideshow(this,new RoutedEventArgs());await SelectBrowserOrdinal(source,1,lifetime.Token);
         var newDone=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);verifySlideEventCompleted=()=>newDone.TrySetResult();ToggleSlideshow(this,new RoutedEventArgs());await newDone.Task.WaitAsync(TimeSpan.FromSeconds(3));
-        var oldDone=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);verifySlideEventCompleted=()=>oldDone.TrySetResult();string currentStatus=Status.Text;
+        string currentStatus=Status.Text;
         report["beforeOldRelease"]=new{slideShow,status=currentStatus,sourceCurrent=ReferenceEquals(results,source),queryBusy,selectedPath=selected?.Item?.RelativePath,slideRequest,generation};
         try
         {
-            release.TrySetResult();await oldDone.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            if(oldStart.IsCompleted||delivered)throw new InvalidOperationException("旧请求提前结束，未覆盖延迟故障。");
+            release.TrySetResult();await oldStart.WaitAsync(TimeSpan.FromSeconds(3));
+            if(!delivered)throw new InvalidOperationException("旧读取未返回预定故障。");
+            report["staleReadFailedAfterRestart"]=delivered;
             report["afterOldRelease"]=new{slideShow,status=Status.Text,sourceCurrent=ReferenceEquals(results,source),queryBusy,selectedPath=selected?.Item?.RelativePath,slideRequest,generation};
             if(!slideShow||Status.Text!=currentStatus)throw new InvalidOperationException("旧启动异常覆盖了新启动状态。");
             if(scanTask is not null)await scanTask;
@@ -247,7 +263,13 @@ public sealed partial class MainWindow
             if(Status.Text.Length!=0)throw new InvalidOperationException("普通浏览核对完成后未清除扫描状态。");
             report["reconcileClearedBrowserStatus"]=true;report["status"]="PASS";
         }
-        finally{verifySlideEventCompleted=null;slideShow=false;slideTimer?.Stop();results=baseline;BindBrowserResults(baseline,[]);await SetImmersive(false);}
+        finally
+        {
+            release.TrySetResult();verifySlideEventCompleted=null;slideShow=false;slideTimer?.Stop();
+            if(ReferenceEquals(source,results)){results=baseline;BindBrowserResults(baseline,[]);}
+            else baseline.Dispose();
+            await SetImmersive(false);
+        }
     }
     private async Task VerifySelectionRace(string directory,Dictionary<string,object> report)
     {
