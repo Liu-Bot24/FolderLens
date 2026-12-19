@@ -484,8 +484,13 @@ public sealed partial class MainWindow
         await StartMetadataRefresh();await RefreshQuery();
         if(resultHandle?.Count!=12)throw new InvalidOperationException("元数据刷新反例的初始图片不完整。");
         string previous=resultHandle.Id;long request=queryRequest;var oldMetadata=metadataTask;
-        RefreshRoot(this,new RoutedEventArgs());
+        // F5 publishes an observed-only first page before the scan completes.
+        // Follow the actual refresh task; a new snapshot ID is not completion.
+        var refresh=RefreshCurrentRoot();
         await WaitUntil(()=>queryRequest>request&&resultHandle is {} refreshed&&refreshed.Id!=previous&&!queryBusy,TimeSpan.FromSeconds(10));
+        report["firstPublication"]=resultHandle!.Count;
+        report["scanPendingAtFirstPublication"]=scanTask is {IsCompleted:false};
+        await refresh.WaitAsync(TimeSpan.FromSeconds(10));
         if(metadataTask is not null)await metadataTask;
         if(queryBusy)await queryCompletion;
         report["matchesAfterRefresh"]=resultHandle!.Count;report["metadataTaskReplaced"]=!ReferenceEquals(oldMetadata,metadataTask);

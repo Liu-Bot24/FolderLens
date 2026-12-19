@@ -14,7 +14,13 @@ public sealed partial class MainWindow
         await File.WriteAllBytesAsync(Path.Combine(source,"B","first.png"),png);
         await OpenRoot(source);if(metadataTask is not null)await metadataTask;
         await WaitUntil(()=>visible.Any(row=>row.Thumbnail is not null),TimeSpan.FromSeconds(15));
-        var anchor=visible.Where(row=>row.Thumbnail is not null).OrderBy(row=>row.Ordinal).First();
+        var anchor=visible.Where(row=>row.Thumbnail is not null&&FilesGrid.ContainerFromItem(row) is FrameworkElement cell&&
+            cell.ActualHeight>0&&cell.TransformToVisual(FilesGrid).TransformPoint(new(0,0)).Y is double y&&y>=0&&y<FilesGrid.ActualHeight)
+            .OrderBy(row=>row.Ordinal).First();
+        if(CapturePublicationAnchor(FilesGrid) is not null)throw new InvalidOperationException("未操作目录不应追逐任意文件。");
+        FilesGrid.SelectedItem=anchor;
+        await WaitUntil(()=>ReferenceEquals(selected,anchor)&&previewReadySelection==selection&&!previewLoading,TimeSpan.FromSeconds(6));
+        if(!ReferenceEquals(CapturePublicationAnchor(FilesGrid)?.Row,anchor))throw new InvalidOperationException("单击后的图片未受保护。");
         var originalContainer=(FrameworkElement)FilesGrid.ContainerFromItem(anchor);var originalImage=anchor.Thumbnail;
         double top=originalContainer.TransformToVisual(FilesGrid).TransformPoint(new(0,0)).Y;
         // This group becomes larger than the group currently on screen.
@@ -35,7 +41,19 @@ public sealed partial class MainWindow
         report["frames"]=frames;report["anchorMissingFrames"]=missing;report["anchorMovedFrames"]=moved;report["anchorClearedFrames"]=cleared;
         report["originalThumbnailRetained"]=ReferenceEquals(anchor.Thumbnail,originalImage);report["groupOrder"]=browserGroups!.Select(group=>group.Title).ToArray();
         if(frames==0||missing+moved+cleared>0||!ReferenceEquals(anchor.Thumbnail,originalImage))throw new InvalidOperationException("后台分组换序使静止视口跳动或图片消失。");
-        if(browserGroups![0].Title!="B")throw new InvalidOperationException("未应用新的分组容量顺序。");
+        if(browserGroups![0].Title!="B"||!ReferenceEquals(selected,anchor))throw new InvalidOperationException("没有应用新顺序或丢失了选中的图片。");
+
+        // Without user interaction the top remains owned by the new first group.
+        await OpenRoot(source,true);if(scanTask is not null)await scanTask;if(queryBusy)await queryCompletion;
+        monitor?.Dispose();monitor=null;
+        if(browserGroups?[0].Title!="B"||selected is not null)throw new InvalidOperationException("未建立干净的初始视口。");
+        for(int i=0;i<800;i++)await File.WriteAllBytesAsync(Path.Combine(source,"A",$"more-{i:D4}.png"),png);
+        await new DirectoryIndexer(catalog!).Scan(rootId,root,epoch,true,[],null,lifetime.Token);
+        await RefreshQuery(preserveViewport:true,scanPreview:true);Shell.UpdateLayout();
+        await WaitUntil(()=>browserGroups?[0].Title=="A"&&visible.Any(row=>row.Thumbnail is not null&&row.RelativePath.StartsWith("A"+Path.DirectorySeparatorChar)),TimeSpan.FromSeconds(10));
+        await Task.Delay(250);
+        report["untouchedOffset"]=FindScrollViewer(FilesGrid)!.VerticalOffset;
+        if(FindScrollViewer(FilesGrid)!.VerticalOffset>1||selected is not null)throw new InvalidOperationException("未操作的新目录自动离开顶部。");
         report["status"]="PASS";
     }
 }
