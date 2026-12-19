@@ -173,9 +173,14 @@ public sealed partial class VirtualResults : IList,IDisposable
     private bool showPaths;
     private readonly bool collectionView;
     public void SetPresentation(double width,bool paths){cardWidth=width;showPaths=paths;foreach(var row in CachedRows())row.SetPresentation(width,paths);}
+    public MediaSequence? Navigation { get; }
     public VirtualResults(CatalogStore catalog,ResultHandle handle,DispatcherQueue dispatcher)
         :this(checked((int)handle.Count),(page,token)=>catalog.ReadPage(handle.Id,page*256,256,token),
-            (page,token)=>catalog.ReadPage(handle.Id,page*256,256,token,foreground:true)){collectionView=handle.CollectionId is not null;}
+            (page,token)=>catalog.ReadPage(handle.Id,page*256,256,token,foreground:true))
+    {
+        collectionView=handle.CollectionId is not null;
+        Navigation=handle.Navigation;
+    }
     internal VirtualResults(int count,Func<int,CancellationToken,Task<IReadOnlyList<SnapshotItem>>> readPage,
         Func<int,CancellationToken,Task<IReadOnlyList<SnapshotItem>>>? readForeground=null)
     {

@@ -24,6 +24,36 @@ public sealed class MediaNavigationTests
         var handle=await catalog.CreateSnapshot(new FilterSpec{RootId="benchmark",Kinds=[]},1,1);
         await catalog.Write(c=>{using var cmd=c.CreateCommand();cmd.CommandText="UPDATE Files SET kind='text'";return cmd.ExecuteNonQuery();});
         Assert.Equal(expected,await catalog.ReadMediaNavigationTarget(handle.Id,origin,steps));
+        var sequence=Assert.IsType<MediaSequence>(handle.Navigation);
+        Assert.Equal(expected,sequence.Move(origin,steps));
+        Assert.Equal(5,sequence.NextImage(0,false));
+        Assert.False(sequence.IsImage(3));
+        Assert.Null(sequence.NextImage(5,false));
+        Assert.Equal(0,sequence.NextImage(5,true));
     }
     [Fact] public void NoMediaNeighborKeepsCurrentImage()=>Assert.Equal(0,PreviewSequence.Move(["image","text","audio","other"],0,10));
+
+    [Fact] public void PackedSequenceAgreesWithLinearWalkAtBitBoundariesAndAfterLargeJumps()
+    {
+        var random=new Random(20261220);
+        foreach(int count in new[]{1,63,64,65,127,128,129,2049})
+        {
+            string[] choices=["image","video","audio","text","markdown","other"];
+            var builder=new MediaSequence.Builder();
+            string[] items=Enumerable.Range(0,count).Select(i=>i is >128 and <1800?"text":choices[random.Next(choices.Length)]).ToArray();
+            foreach(string kind in items)builder.Add(kind);
+            var seq=Assert.IsType<MediaSequence>(builder.Build());
+            builder.Add("image");
+            Assert.Equal(count,seq.Count);
+            for(int i=0;i<count;i++)
+            {
+                Assert.Equal(items[i]=="image",seq.IsImage(i));
+                foreach(int steps in new[]{int.MinValue,-65,-2,-1,0,1,2,64,int.MaxValue})
+                    Assert.Equal(PreviewSequence.Move(items,i,steps),seq.Move(i,steps));
+                int next=Array.IndexOf(items,"image",i+1),first=Array.IndexOf(items,"image");
+                Assert.Equal(next<0?null:next,seq.NextImage(i,false));
+                Assert.Equal(next<0?(first<0?null:first):next,seq.NextImage(i,true));
+            }
+        }
+    }
 }

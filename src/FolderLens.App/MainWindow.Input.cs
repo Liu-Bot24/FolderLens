@@ -318,7 +318,8 @@ public sealed partial class MainWindow
         long version=generation,selectionRequest=browserSelectionRequest;
         try
         {
-            long target=session is not null?await catalog.ReadMediaNavigationTarget(session,origin.Ordinal,wheelNavigationSteps,stop.Token)
+            long target=source?.Navigation is {} sequence?sequence.Move(checked((int)origin.Ordinal),wheelNavigationSteps)
+                :session is not null?await catalog.ReadMediaNavigationTarget(session,origin.Ordinal,wheelNavigationSteps,stop.Token)
                 :PreviewSequence.Move(first.Select(row=>row.Kind).ToArray(),(int)origin.Ordinal,wheelNavigationSteps);
             if(stop.IsCancellationRequested||closing||version!=generation||selectionRequest!=browserSelectionRequest||!ReferenceEquals(selected,origin)||!ReferenceEquals(results,source)||source is null&&!ReferenceEquals(firstPageSequence,first))return;
             if(target!=origin.Ordinal)Navigate(checked((int)(target-origin.Ordinal)));

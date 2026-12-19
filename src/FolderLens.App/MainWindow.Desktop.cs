@@ -68,15 +68,18 @@ public sealed partial class MainWindow
             bool IsCurrent()=>!tick.IsCancellationRequested&&!closing&&slideShow&&request==slideRequest&&selectedRequest==browserSelectionRequest&&ReferenceEquals(results,source)&&(source is not null||ReferenceEquals(firstPageSequence,first))&&ReferenceEquals(selected,origin);
             try
             {
-                int? next=await SlideshowSequence.Next(source?.Count??first.Length,checked((int)origin.Ordinal),async(index,token)=>
-                {
-                    var row=source is not null?(FileRow)source[index]!:first[index];
-                    if(verifySlideAdvanceBarrier is not null)await verifySlideAdvanceBarrier(token);
-                    if(!IsCurrent())throw new OperationCanceledException();
-                    if(source is not null)await source.EnsureLoaded(row,token);
-                    if(!IsCurrent())throw new OperationCanceledException();
-                    return row.Kind=="image";
-                },tick.Token,slideshowPreferences.Repeat);
+                if(verifySlideAdvanceBarrier is not null)await verifySlideAdvanceBarrier(tick.Token);
+                if(!IsCurrent())return;
+                int from=checked((int)origin.Ordinal);
+                int? next=source?.Navigation is {} sequence
+                    ?sequence.NextImage(from,slideshowPreferences.Repeat)
+                    :await SlideshowSequence.Next(source?.Count??first.Length,from,async(i,token)=>
+                    {
+                        var row=source is not null?(FileRow)source[i]!:first[i];
+                        if(source is not null)await source.EnsureLoaded(row,token);
+                        if(!IsCurrent())throw new OperationCanceledException();
+                        return row.Kind=="image";
+                    },tick.Token,slideshowPreferences.Repeat);
                 if(next is {} index&&IsCurrent()){if(index!=(int)origin.Ordinal)Navigate(checked(index-(int)origin.Ordinal));return;}
                 if(IsCurrent()){slideShow=false;Status.Text="幻灯片已到末尾。";}
             }

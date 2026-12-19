@@ -11,6 +11,8 @@ public sealed record ResultHandle(string Id,string RootId,long Epoch,long Genera
     public string? CollectionId {get;init;}
     public long ConfirmedMatchCount { get; init; } = Count;
     public bool IsPendingView { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public MediaSequence? Navigation { get; init; }
 }
 public sealed record SnapshotItem(long Ordinal,string EntryId,long Version,string RelativePath,string DirectoryId,long Bytes,long? Allocated,string Kind)
 {
@@ -338,6 +340,7 @@ public sealed partial class CatalogStore : IAsyncDisposable
         long actualPages=Scalar(session,$"PRAGMA max_page_count={maxPages}");
         if(actualPages>maxPages || SessionBytes()>limits.SessionDiskBytes)throw new IOException("结果会话空间不足；活动会话已保留。");
         string id=Guid.NewGuid().ToString("N");long count=0,matched=0,pending=0,unresolvable=0;
+        var navigation=new MediaSequence.Builder();
         bool started=false;
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         int resourceFault=0;
@@ -424,7 +427,9 @@ public sealed partial class CatalogStore : IAsyncDisposable
                         group.CommandText="INSERT INTO ResultGroups(session_id,group_id,relative_path,logical_bytes,match_count,start_ordinal,scan_state,capacity_scope) VALUES($session,$group,$path,$bytes,$matches,$start,$state,$scope)";
                         group.Parameters.AddWithValue("$session",id);group.Parameters.AddWithValue("$group",previousGroup);group.Parameters.AddWithValue("$path",source.GetString(11));group.Parameters.AddWithValue("$bytes",source.GetInt64(12));group.Parameters.AddWithValue("$matches",source.GetInt64(13));group.Parameters.AddWithValue("$start",count);group.Parameters.AddWithValue("$state",scanState);group.Parameters.AddWithValue("$scope",filter.Grouping.CapacityScope);group.ExecuteNonQuery();
                     }
-                    add.ExecuteNonQuery();count++;batchBytes+=System.Text.Encoding.UTF8.GetByteCount(source.GetString(4))+256;
+                    add.ExecuteNonQuery();
+                    navigation.Add((string)add.Parameters[10].Value!);
+                    count++;batchBytes+=System.Text.Encoding.UTF8.GetByteCount(source.GetString(4))+256;
                     if(++batchRows>=batchLimit || batchBytes>=1<<20)CommitBatch();
                 }
                 CommitBatch();
@@ -454,7 +459,7 @@ public sealed partial class CatalogStore : IAsyncDisposable
             // A cancellation racing the Ready commit is still terminally Cancelled.
             stop.Token.ThrowIfCancellationRequested();
             activeSessionId=id;
-            return new(id,filter.RootId,epoch,generation,count,pending,unresolvable){ConfirmedMatchCount=matched,IsPendingView=filter.IncludePending,CollectionId=filter.CollectionId};
+            return new(id,filter.RootId,epoch,generation,count,pending,unresolvable){ConfirmedMatchCount=matched,IsPendingView=filter.IncludePending,CollectionId=filter.CollectionId,Navigation=navigation.Build()};
         }
         catch(Exception ex)
         {
