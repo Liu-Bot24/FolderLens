@@ -166,7 +166,7 @@ internal sealed class StaticDecoder : IDisposable
         if(data.Slice(4,4).SequenceEqual("ftyp"u8)){using var stream=new MemoryStream(data.ToArray(),false);return BmffImageFormat.Read(stream);}
         throw new NotSupportedException("Unsupported image container.");
     }
-    public (int Width,int Height,string Quality) Render(string destination,int targetWidth,int targetHeight,bool full=false,int tileX=0,int tileY=0,bool embedded=false,bool thumbnail=false,bool fastPreview=false,ImageOutput? outputTarget=null)
+    public (int Width,int Height,string Quality) Render(string destination,int targetWidth,int targetHeight,bool full=false,int tileX=0,int tileY=0,bool embedded=false,bool thumbnail=false,bool fastPreview=false,ImageOutput? outputTarget=null,int tileColumns=1)
     {
         if(targetWidth is <1 or >16384 || targetHeight is <1 or >16384 || tileX<0 || tileY<0)throw new ArgumentOutOfRangeException(nameof(targetWidth));
         if(outputTarget is null)destination=ImageOutput.NativeDestination(destination);
@@ -194,7 +194,8 @@ internal sealed class StaticDecoder : IDisposable
         if(full)
         {
             int x=checked(tileX*1024),y=checked(tileY*1024);if(x>=Width || y>=Height)throw new ArgumentOutOfRangeException(nameof(tileX));
-            using var tile=image!.Crop(x,y,Math.Min(1024,Width-x),Math.Min(1024,Height-y));using var output=tile.Colourspace(Enums.Interpretation.Srgb);
+            if(tileColumns is <1 or >4 || Width-x<=(tileColumns-1)*1024)throw new ArgumentOutOfRangeException(nameof(tileColumns));
+            using var tile=image!.Crop(x,y,Math.Min(tileColumns*1024,Width-x),Math.Min(1024,Height-y));using var output=tile.Colourspace(Enums.Interpretation.Srgb);
             if(outputTarget is not null)outputTarget.Write(output);else output.WriteToFile(destination);
         }
         else if(Format=="jpeg")

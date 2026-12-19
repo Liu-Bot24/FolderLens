@@ -45,6 +45,7 @@ internal static class WorkerServer
                     if(request.DeadlineUtc is null || request.DeadlineUtc<DateTimeOffset.UtcNow)throw new TimeoutException();
                     if(request.Operation is not ("capabilities" or "probe" or "thumbnail" or "fit" or "fullTile" or "rawEmbedded" or "rawDevelop" or "page" or "animationOpen" or "animationFrame" or "animationClose"))throw new NotSupportedException();
                     var parameters=request.Parameters?.Deserialize<ImageParameters>(WorkerProtocol.Json)??new();
+                    parameters.ValidateTileColumns(request.Operation);
                     if(parameters.PixelOutput&&parameters.CompactThumbnail
                         ||parameters.PixelOutput&&request.Operation is not("fit" or "fullTile" or "rawEmbedded" or "rawDevelop" or "page" or "animationOpen" or "animationFrame")
                         ||parameters.CompactThumbnail&&request.Operation is not("thumbnail" or "rawEmbedded"))throw new InvalidDataException("Invalid image output mode.");
@@ -75,6 +76,8 @@ internal static class WorkerServer
                         rendered=new ImageOutput(outputPath,parameters.PixelOutput,parameters.CompactThumbnail&&(decoder!.Format=="jpeg"||decoder.IsRaw),budget.MaxOutputBytes);
                     if(!decoder!.Animated&&request.Operation is "animationOpen" or "animationFrame")throw new NotSupportedException("Image is not animated.");
                     if(!decoder!.Animated&&parameters.FrameIndex!=0)throw new NotSupportedException("Static image has no requested animation frame.");
+                    if(parameters.TileColumns>1&&(decoder.Animated||decoder.Pages!=1))
+                        throw new InvalidDataException("Tile rows require a single static image.");
                     if(request.Operation=="fullTile"&&decoder.Animated)
                     {
                         using var deadline=new CancellationTokenSource(request.DeadlineUtc.Value-DateTimeOffset.UtcNow);
@@ -93,7 +96,7 @@ internal static class WorkerServer
                         CheckSource();
                         response=response with{Status="ok",Quality="fit",AssetToken=token,Metadata=JsonSerializer.SerializeToElement(new{isFinal=true,sequence=frame.Frame,width=decoder.Width,height=decoder.Height,durationMs=frame.Duration,frameIndex=frame.Frame,endOfLoop=frame.End,frameCount=animation.Count,totalPlays=animation.TotalPlays,completedLoops=animation.CompletedLoops,completed=animation.Completed,isAnimated=true,animationSessionToken=currentToken})};await SendResponse();continue;
                     }
-                    var actual=request.Operation=="probe"?(decoder!.Width,decoder.Height,"fit"):decoder!.Render(outputPath,parameters.TargetWidth,parameters.TargetHeight,request.Operation=="fullTile",parameters.TileX,parameters.TileY,request.Operation=="rawEmbedded",thumbnail:request.Operation=="thumbnail",outputTarget:rendered);
+                    var actual=request.Operation=="probe"?(decoder!.Width,decoder.Height,"fit"):decoder!.Render(outputPath,parameters.TargetWidth,parameters.TargetHeight,request.Operation=="fullTile",parameters.TileX,parameters.TileY,request.Operation=="rawEmbedded",thumbnail:request.Operation=="thumbnail",outputTarget:rendered,tileColumns:parameters.TileColumns);
                     CheckSource();
                     response=response with{Status="ok",Quality=actual.Item3,AssetToken=request.Operation=="probe"?null:token,Metadata=JsonSerializer.SerializeToElement(new{isFinal=true,sequence=0,width=actual.Item1,height=actual.Item2,targetWidth=parameters.TargetWidth,targetHeight=parameters.TargetHeight,format=decoder.Format,isRaw=decoder.IsRaw,isAnimated=decoder.Animated,pages=decoder.Pages,provider=decoder.Provider,cameraThumbnail=request.Operation=="thumbnail"&&decoder.UsedCameraThumbnail,details=request.Operation=="probe"&&parameters.ReadDetails?decoder.ReadDetails():null},WorkerProtocol.Json)};
                     CheckSource();

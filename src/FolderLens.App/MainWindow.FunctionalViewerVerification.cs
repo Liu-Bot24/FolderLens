@@ -65,6 +65,35 @@ public sealed partial class MainWindow
                 report["checks"]=checks;
                 if(hit!=warm||!pixelsCorrect||currentRequests==0)throw new InvalidOperationException("Locked large-image navigation did not deliver the current original pixels without another gesture.");
             }
+            requests.Clear();
+            viewerGestureSelection=selection;
+            viewerLastPoint=new(ImageCanvas.ActualWidth/2+(3072-sourceWidth/2)*EffectiveScale(),
+                ImageCanvas.ActualHeight/2+(2048-sourceHeight/2)*EffectiveScale());
+            StartViewerMagnifier();
+            try
+            {
+                await WaitUntil(()=>!lensPending&&!lensLoading,TimeSpan.FromSeconds(10));
+                // JPEG chroma can bleed across the discontinuity at a tile edge.
+                // Compare every pixel, including the four edges, to independent
+                // single-tile requests from the uncropped image.
+                bool correct=lensTiles.Count>=4;
+                var corners=new List<object>();
+                foreach(var (key,bitmap) in lensTiles)
+                {
+                    var reference=await previewWorker!.RequestPixels(SourcePath(selected!),"fullTile",Context(selected!,selection),
+                        new(1024,1024,TileX:key.X,TileY:key.Y),lifetime.Token,Stamp(selected!),false);
+                    try
+                    {
+                        byte[] pixels=bitmap.GetPixelBytes(),expected=reference.TakePixels();
+                        corners.Add(new{key.X,key.Y,original=Convert.ToHexString(expected.AsSpan(0,4)),displayed=Convert.ToHexString(pixels.AsSpan(0,4))});
+                        correct&=pixels.AsSpan().SequenceEqual(expected);
+                    }
+                    finally{await previewWorker.ReleaseAsset(reference);}
+                }
+                report["magnifier"]=new{correct,requests=requests.Count,tiles=lensTiles.Count,corners};
+                if(!correct||requests.Count>=lensTiles.Count)throw new InvalidOperationException("Magnifier did not receive the correct original-pixel rows.");
+            }
+            finally{ResetViewerGesture();}
             report["status"]="PASS";
         }
         finally{verifyColdSwitch=false;verifyFullTileRequested=null;verifyPreviewStage=null;}

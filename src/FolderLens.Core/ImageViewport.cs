@@ -1,7 +1,10 @@
 namespace FolderLens.Core;
 
+public readonly record struct TileRun(int X,int Y,int Columns);
+
 public readonly record struct TileRange(int FirstX,int FirstY,int LastX,int LastY)
 {
+    public bool Contains(int x,int y)=>x>=FirstX&&x<=LastX&&y>=FirstY&&y<=LastY;
     public long Count=>LastX<FirstX||LastY<FirstY?0:checked((long)(LastX-FirstX+1)*(LastY-FirstY+1));
     public long PixelBytes(int width,int height,int tileSize=1024)
     {
@@ -15,6 +18,25 @@ public readonly record struct TileRange(int FirstX,int FirstY,int LastX,int Last
 
 public static class ImageViewport
 {
+    // Never make a visible pixel wait for the padding around the viewport.
+    public static IEnumerable<TileRun> MissingRuns(TileRange area,TileRange visible,Func<int,int,bool> loaded,int limit)
+    {
+        if(limit is <1 or >4)throw new ArgumentOutOfRangeException(nameof(limit));
+        for(int pass=0;pass<(area==visible?1:2);pass++)
+        for(int y=area.FirstY;y<=area.LastY;y++)
+        {
+            bool Missing(int x)=>visible.Contains(x,y)==(pass==0)&&!loaded(x,y);
+            int x=area.FirstX;
+            while(x<=area.LastX)
+            {
+                if(!Missing(x)){x++;continue;}
+                int start=x++;
+                while(x<=area.LastX&&x-start<limit&&Missing(x))x++;
+                yield return new(start,y,x-start);
+            }
+        }
+    }
+
     // Pan is expressed in the unrotated image axes, matching the drawing transform.
     public static TileRange VisibleTiles(double sourceWidth,double sourceHeight,double viewportWidth,double viewportHeight,double scale,double panX,double panY,int quarterTurns,int tileSize=1024,int padding=1)
     {

@@ -184,6 +184,7 @@ public sealed class WorkerClient : IAsyncDisposable
     internal Func<string,CancellationToken,Task>? BeforeResponseRead {get;set;}
     private async Task<ImageReply> RequestCore(string? path,string operation,RequestContext context,object parameters,CancellationToken cancellation,SourceFileStamp? sourceStamp,bool dataOnly,bool fileless=false,bool allowCloud=false)
     {
+        if(parameters is ImageParameters image)image.ValidateTileColumns(operation);
         if(!fileless)path=PathRules.ValidateSource(path!);sourceStamp?.Validate();
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(cancellation,lifetime.Token);cancellation=linked.Token;
         await requestGate.WaitAsync(cancellation).ConfigureAwait(false);
@@ -248,9 +249,18 @@ public sealed class WorkerClient : IAsyncDisposable
                     throw new InvalidDataException("Unexpected pixel response.");
                 layout.Validate(request.ResourceBudget!.MaxOutputBytes);
                 var imageParameters=(ImageParameters)parameters;
-                int maximumWidth=operation=="fullTile"?imageParameters.TileSize:imageParameters.TargetWidth;
+                int maximumWidth=operation=="fullTile"?checked(imageParameters.TileSize*imageParameters.TileColumns):imageParameters.TargetWidth;
                 int maximumHeight=operation=="fullTile"?imageParameters.TileSize:imageParameters.TargetHeight;
                 if(layout.Width>maximumWidth||layout.Height>maximumHeight)throw new InvalidDataException("Pixel response exceeds requested dimensions.");
+                if(imageParameters.TileColumns>1)
+                {
+                    var meta=response.Metadata??throw new InvalidDataException("Missing tile dimensions.");
+                    int width=meta.GetProperty("width").GetInt32(),height=meta.GetProperty("height").GetInt32();
+                    if(layout.Width<=(imageParameters.TileColumns-1)*1024||
+                        layout.Width!=Math.Min(maximumWidth,width-1024L*imageParameters.TileX)||
+                        layout.Height!=Math.Min(maximumHeight,height-1024L*imageParameters.TileY))
+                        throw new InvalidDataException("Tile row does not match source bounds.");
+                }
                 pixels=GC.AllocateUninitializedArray<byte>(layout.ByteLength);
                 await pipe!.ReadExactlyAsync(pixels,token).ConfigureAwait(false);
             }

@@ -250,6 +250,31 @@ public sealed class WorkerTests
             Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(directory,sample+"-fit.png")),await File.ReadAllBytesAsync(reply.AssetPath!));await worker.ReleaseAsset(reply);
         }
         await VerifyCameraThumbnail(worker,directory,context);
+        await VerifyTileRows(worker,directory,context);
+    }
+    private static async Task VerifyTileRows(WorkerClient worker,string directory,RequestContext context)
+    {
+        foreach(int turn in new[]{1,6})
+        {
+            string path=Path.Combine(directory,$"large-{turn}-False.jpg");
+            int columns=turn==1?3:2;
+            var request=new ImageParameters(1024,1024,TileY:1,TileColumns:columns);
+            var row=await worker.RequestPixels(path,"fullTile",context,request,default);
+            var layout=row.Message.Pixels!;
+            Assert.Equal(turn==1?2400:1600,layout.Width);
+            Assert.Equal(turn==1?576:1024,layout.Height);
+            var parts=TilePixels.Split(layout,row.TakePixels(),columns,default);
+            for(int x=0;x<columns;x++)
+            {
+                var single=await worker.RequestPixels(path,"fullTile",context,request with{TileX=x,TileColumns=1},default);
+                Assert.Equal(single.Message.Pixels,parts[x].Layout);
+                Assert.True(single.TakePixels().AsSpan().SequenceEqual(parts[x].Bytes));
+            }
+            foreach(int invalid in new[]{0,columns+1,5,int.MaxValue})
+                await Assert.ThrowsAsync<InvalidDataException>(()=>worker.RequestPixels(path,"fullTile",context,request with{TileColumns=invalid},default));
+            await Assert.ThrowsAsync<InvalidDataException>(()=>worker.RequestPixels(path,"fit",context,request,default));
+            await Assert.ThrowsAsync<InvalidDataException>(()=>worker.Request(path,"fullTile",context,request,default));
+        }
     }
     private static async Task VerifyCameraThumbnail(WorkerClient worker,string directory,RequestContext context)
     {

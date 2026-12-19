@@ -402,11 +402,11 @@ public sealed partial class MainWindow
         PreviewSurface.InvalidateMagnifier();
         lensPending=true;_=LoadMagnifierPixels();
     }
-    private HashSet<(int X,int Y)> MagnifierTileKeys()
+    private TileRange MagnifierTileRange()
     {
         var range=ImageViewport.VisibleTiles(sourceWidth,sourceHeight,PreviewSurface.MagnifierWidth,PreviewSurface.MagnifierHeight,PressZoomScale,(sourceWidth/2-lensNativeCenter.X)*PressZoomScale,(sourceHeight/2-lensNativeCenter.Y)*PressZoomScale,rotation,padding:0);
         if(range.PixelBytes(checked((int)sourceWidth),checked((int)sourceHeight))>TileBitmapLimit)throw new InvalidDataException("当前区域过大，无法一次读取全部原图细节，请继续放大后查看。");
-        var keys=new HashSet<(int,int)>();for(int y=range.FirstY;y<=range.LastY;y++)for(int x=range.FirstX;x<=range.LastX;x++)keys.Add((x,y));return keys;
+        return range;
     }
     private async Task LoadMagnifierPixels()
     {
@@ -427,20 +427,32 @@ public sealed partial class MainWindow
             }
             while(lensPending&&viewerGesture==ViewerGesture.Magnifier&&revision==viewerGestureRevision)
             {
-                lensPending=false;var keys=MagnifierTileKeys();foreach(var key in lensTiles.Keys.Where(k=>!keys.Contains(k)).ToArray()){lensTiles[key].Dispose();lensTiles.Remove(key);}
+                lensPending=false;var range=MagnifierTileRange();
+                foreach(var key in lensTiles.Keys.Where(k=>!range.Contains(k.X,k.Y)).ToArray()){lensTiles[key].Dispose();lensTiles.Remove(key);}
                 bool animated=AnimationButton.Visibility==Visibility.Visible;
+                int frame=animationFrameIndex;long device=imageResourceRevision;
+                bool Stale()=>token.IsCancellationRequested||revision!=viewerGestureRevision||current!=selection||
+                    device!=imageResourceRevision||animated&&frame!=animationFrameIndex;
                 PreviewSurface.SetMagnifierQuality($"正在读取原图 · {viewerPressZoom.Percent:0.##}%");
-                foreach(var key in keys)
+                if(!animated&&imagePage==0&&prefetchedDetails.Count!=0)
                 {
-                    if(lensTiles.ContainsKey(key))continue;token.ThrowIfCancellationRequested();
-                    var bitmap=!animated&&imagePage==0?await ReadPrefetchedDetail(selected,key,token):null;
-                    if(bitmap is null)
+                    foreach(var cell in ImageViewport.MissingRuns(range,range,(x,y)=>lensTiles.ContainsKey((x,y)),1))
                     {
-                        var reply=await previewWorker!.RequestPixels(SourcePath(selected),"fullTile",Context(selected,current),new(1024,1024,FrameIndex:animated?animationFrameIndex:0,TileX:key.X,TileY:key.Y,PageIndex:imagePage),token,Stamp(selected),approvedCloud.Contains(CloudKey(selected)));
-                        bitmap=await LoadRenderedBitmap(reply);
+                        var bitmap=await ReadPrefetchedDetail(selected,(cell.X,cell.Y),token);
+                        if(Stale()){bitmap?.Dispose();return;}
+                        if(lensPending){bitmap?.Dispose();break;}
+                        if(bitmap is not null)lensTiles[(cell.X,cell.Y)]=bitmap;
                     }
-                    if(token.IsCancellationRequested||revision!=viewerGestureRevision||current!=selection){bitmap.Dispose();return;}
-                    if(MagnifierTileKeys().Contains(key))lensTiles[key]=bitmap;else bitmap.Dispose();PreviewSurface.InvalidateMagnifier();if(lensPending)break;
+                    PreviewSurface.InvalidateMagnifier();
+                }
+                if(lensPending)continue;
+                foreach(var run in ImageViewport.MissingRuns(range,range,(x,y)=>lensTiles.ContainsKey((x,y)),animated||imagePageCount!=1?1:4))
+                {
+                    var parts=await ReadTileRun(selected,run,animated?frame:0,current,token,magnifier:true);
+                    if(Stale())return;
+                    PresentTileRun(lensTiles,run,parts,lensPending?MagnifierTileRange():range);
+                    PreviewSurface.InvalidateMagnifier();
+                    if(lensPending)break;
                 }
                 if(!lensPending)PreviewSurface.SetMagnifierQuality($"{viewerPressZoom.Percent:0.##}% · 原图细节");
             }

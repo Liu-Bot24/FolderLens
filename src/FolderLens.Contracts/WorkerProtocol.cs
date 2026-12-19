@@ -11,7 +11,15 @@ public sealed record InputReference(string EntryId,string InputToken);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ResourceBudget(long MemoryBytes=2L*1024*1024*1024,long TempBytes=1024L*1024*1024,long CpuThreads=4,long MaxPixels=300_000_000,long MaxOutputBytes=128L*1024*1024);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record ImageParameters(int TargetWidth=1920,int TargetHeight=1080,int FrameIndex=0,int TileX=0,int TileY=0,int TileSize=1024,int Level=0,int PageIndex=0,long CompletedLoops=0,bool ReadDetails=true,bool PixelOutput=false,bool CompactThumbnail=false);
+public sealed record ImageParameters(int TargetWidth=1920,int TargetHeight=1080,int FrameIndex=0,int TileX=0,int TileY=0,int TileSize=1024,int Level=0,int PageIndex=0,long CompletedLoops=0,bool ReadDetails=true,bool PixelOutput=false,bool CompactThumbnail=false,int TileColumns=1)
+{
+    public void ValidateTileColumns(string? operation)
+    {
+        if(TileColumns is <1 or >4 || TileColumns!=1&&(operation!="fullTile"||!PixelOutput||
+            TileSize!=1024||FrameIndex!=0||PageIndex!=0||TileX<0||TileY<0))
+            throw new InvalidDataException("Invalid tile row request.");
+    }
+}
 
 /// <summary>One tightly packed binary frame immediately following its JSON response.
 /// This is copied through the authenticated pipe, not a shared-memory lease.</summary>
@@ -79,7 +87,7 @@ public sealed record WorkerEnvelope
 public static class WorkerProtocol
 {
     public const int MaxControlBytes=1024*1024;
-    public const string BuildId="folderlens-0.1.5-pixel-pipe";
+    public const string BuildId="folderlens-0.1.6-tile-rows";
     public static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,DefaultIgnoreCondition=JsonIgnoreCondition.WhenWritingNull,MaxDepth=32};
     public static async Task Write(Stream stream,WorkerEnvelope message,CancellationToken cancellation=default)
     {

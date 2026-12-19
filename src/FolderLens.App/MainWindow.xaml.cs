@@ -1097,6 +1097,33 @@ public sealed partial class MainWindow : Window
     }
     private bool FitContainsOriginalPixels()=>!rawPreviewOnly&&sourceWidth>0&&sourceHeight>0&&fitBitmap is {} bitmap
         &&bitmap.SizeInPixels.Width>=sourceWidth&&bitmap.SizeInPixels.Height>=sourceHeight;
+    private async Task<TilePixels[]> ReadTileRun(FileRow row,TileRun run,int frame,long current,CancellationToken token,bool magnifier=false)
+    {
+        token.ThrowIfCancellationRequested();
+        string path=SourcePath(row);
+        verifyFullTileRequested?.Invoke(current,path);
+        var reply=await previewWorker!.RequestPixels(path,"fullTile",Context(row,current),
+            new(1024,1024,FrameIndex:frame,TileX:run.X,TileY:run.Y,PageIndex:imagePage,TileColumns:run.Columns),
+            token,Stamp(row),approvedCloud.Contains(CloudKey(row)));
+        try
+        {
+            if(!magnifier&&verifyTileReplyBarrier is {} barrier)await barrier(current,token);
+            token.ThrowIfCancellationRequested();
+            var layout=reply.Message.Pixels??throw new InvalidDataException("Missing original pixels.");
+            var bytes=reply.TakePixels();
+            return run.Columns==1?TilePixels.Split(layout,bytes,1,token):
+                await Task.Run(()=>TilePixels.Split(layout,bytes,run.Columns,token),token);
+        }
+        finally{await previewWorker.ReleaseAsset(reply);}
+    }
+    private void PresentTileRun(Dictionary<(int,int),CanvasBitmap> target,TileRun run,TilePixels[] parts,TileRange? desired=null)
+    {
+        for(int i=0;i<parts.Length;i++)
+        {
+            var key=(run.X+i,run.Y);
+            if(desired?.Contains(key.Item1,key.Item2)!=false&&!target.ContainsKey(key))target.Add(key,CreatePixelBitmap(parts[i].Layout,parts[i].Bytes));
+        }
+    }
     private async Task LoadVisibleTiles()
     {
         using var operation=browserWork.Enter();if(operation is null||closing)return;
@@ -1122,14 +1149,15 @@ public sealed partial class MainWindow : Window
             }
             QualityLabel.Text="正在读取原始分辨率…";
             foreach(var key in tiles.Keys.Where(k=>k.Item1<firstX || k.Item1>lastX || k.Item2<firstY || k.Item2>lastY).ToArray()){tiles[key].Dispose();tiles.Remove(key);}
-            for(int y=firstY;y<=lastY;y++)for(int x=firstX;x<=lastX;x++)
+            var visible=ImageViewport.VisibleTiles(sourceWidth,sourceHeight,ImageCanvas.ActualWidth,ImageCanvas.ActualHeight,EffectiveScale(),pan.X,pan.Y,rotation,padding:0);
+            long device=imageResourceRevision;
+            foreach(var run in ImageViewport.MissingRuns(range,visible,(x,y)=>tiles.ContainsKey((x,y)),animated||imagePageCount!=1?1:4))
             {
-                token.ThrowIfCancellationRequested();if(tiles.ContainsKey((x,y)))continue;
-                verifyFullTileRequested?.Invoke(current,SourcePath(selected));
-                var reply=await previewWorker!.RequestPixels(SourcePath(selected),"fullTile",Context(selected,current),new(1024,1024,FrameIndex:animated?frameIndex:0,TileX:x,TileY:y,PageIndex:imagePage),token,Stamp(selected),approvedCloud.Contains(CloudKey(selected)));
-                try{if(verifyTileReplyBarrier is {} barrier)await barrier(current,token);}
-                catch{await previewWorker.ReleaseAsset(reply);throw;}
-                var bitmap=await LoadRenderedBitmap(reply);if(current!=selection || token.IsCancellationRequested||tileReloadPending||animated&&(animationRunning||frameIndex!=animationFrameIndex)){bitmap.Dispose();return;}tiles[(x,y)]=bitmap;ImageCanvas.Invalidate();
+                var parts=await ReadTileRun(selected,run,animated?frameIndex:0,current,token);
+                if(current!=selection||token.IsCancellationRequested||tileReloadPending||device!=imageResourceRevision||
+                    zoom<=0||animated&&(animationRunning||frameIndex!=animationFrameIndex))return;
+                PresentTileRun(tiles,run,parts);
+                ImageCanvas.Invalidate();
             }
             QualityLabel.Text=$"原始分辨率 · {zoom*Shell.XamlRoot.RasterizationScale:P0} · {sourceWidth:N0} × {sourceHeight:N0}";
         }
