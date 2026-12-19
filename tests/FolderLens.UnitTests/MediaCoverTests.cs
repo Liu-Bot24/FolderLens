@@ -12,7 +12,7 @@ public sealed class MediaCoverTests
     {
         string native=Native(),directory=Path.Combine(Path.GetTempPath(),"FolderLens-audio-version",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);
         string source=Path.Combine(directory,"audio.wav"),output=Path.Combine(directory,"cover.png");
-        await BoundedProcess.Run(Path.Combine(native,"ffmpeg.exe"),["-nostdin","-v","error","-f","lavfi","-i","sine=frequency=440:duration=0.1",source],TimeSpan.FromSeconds(10),1<<20,CancellationToken.None);
+        await BoundedProcess.Run(Path.Combine(native,"ffmpeg.exe"),["-nostdin","-v","error","-f","lavfi","-i","anullsrc=r=48000:cl=mono:d=0.1",source],TimeSpan.FromSeconds(10),1<<20,CancellationToken.None);
         string project=Path.GetFullPath(Path.Combine(native,"..",".."));
         await using var probe=new SourceFileProbe(Path.Combine(project,"src","FolderLens.Scan.Worker","bin","Release","net10.0-windows10.0.26100.0","win-x64","FolderLens.Scan.Worker.exe"));
         string signature=FileObservationWriter.Signature(await probe.ReadObservation(source,CancellationToken.None));

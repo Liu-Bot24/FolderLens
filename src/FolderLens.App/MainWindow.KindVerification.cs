@@ -14,7 +14,7 @@ public sealed partial class MainWindow
         foreach(string extension in new[]{"mp4","mov","aiff","caf"})
         {
             string output=Path.Combine(folder,"sound."+extension);
-            await BoundedProcess.Run(ffmpeg,["-nostdin","-v","error","-f","lavfi","-i","sine=frequency=315:duration=0.4",output],
+            await BoundedProcess.Run(ffmpeg,["-nostdin","-v","error","-f","lavfi","-i","anullsrc=r=48000:cl=mono:d=0.4",output],
                 TimeSpan.FromSeconds(10),65536,lifetime.Token);
         }
         await BoundedProcess.Run(ffmpeg,["-nostdin","-v","error","-f","lavfi","-i","color=blue:s=64x48:d=0.3","-c:v","mpeg4",Path.Combine(folder,"scene.mp4")],
