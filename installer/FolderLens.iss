@@ -45,6 +45,26 @@ Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 ; Do not set any extension default or overwrite UserChoice.
 Root: HKCU; Subkey: "Software\Classes\Applications\FolderLens.App.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "FolderLens"; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\Applications\FolderLens.App.exe\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\versions\{#BuildId}\FolderLens.App.exe"" ""%1"""; Flags: uninsdeletevalue uninsdeletekeyifempty
+; Register the application by file type. An executable command alone only
+; reaches extensions for which Explorer already has an Open With history.
+Root: HKCU; Subkey: "Software\Classes\FolderLens.Image"; ValueType: string; ValueName: ""; ValueData: "FolderLens Image"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\FolderLens.Image\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "FolderLens"
+Root: HKCU; Subkey: "Software\Classes\FolderLens.Image\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: """{app}\versions\{#BuildId}\FolderLens.App.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\FolderLens.Image\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\versions\{#BuildId}\FolderLens.App.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\FolderLens.Image\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\versions\{#BuildId}\FolderLens.App.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\FolderLens\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "FolderLens"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\FolderLens\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "FolderLens image viewer"
+Root: HKCU; Subkey: "Software\FolderLens\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: """{app}\versions\{#BuildId}\FolderLens.App.exe"",0"
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "FolderLens"; ValueData: "Software\FolderLens\Capabilities"; Flags: uninsdeletevalue
+#define ImageTypes ".jpg|.jpeg|.jpe|.png|.apng|.gif|.webp|.bmp|.tif|.tiff|.ico|.heic|.heif|.avif|.jxl|.arw|.dng|.cr2|.cr3|.nef|.raf|.rw2|.orf|.pef|.srf|.sr2|.crw|.nrw|.srw|.3fr|.iiq|.erf|.mef|.mos|.x3f|"
+#define RemainingTypes
+#sub RegisterImageType
+  #define Ext Copy(RemainingTypes,1,Pos("|",RemainingTypes)-1)
+Root: HKCU; Subkey: "Software\Classes\Applications\FolderLens.App.exe\SupportedTypes"; ValueType: string; ValueName: "{#Ext}"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\{#Ext}\OpenWithProgids"; ValueType: string; ValueName: "FolderLens.Image"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\FolderLens\Capabilities\FileAssociations"; ValueType: string; ValueName: "{#Ext}"; ValueData: "FolderLens.Image"
+#endsub
+#for {RemainingTypes = ImageTypes; Pos("|",RemainingTypes) > 0; RemainingTypes = Copy(RemainingTypes,Pos("|",RemainingTypes)+1)} RegisterImageType
 [Icons]
 Name: "{autoprograms}\FolderLens"; Filename: "{app}\versions\{#BuildId}\FolderLens.App.exe"; WorkingDir: "{app}\versions\{#BuildId}"; Check: not WizardNoIcons
 Name: "{autodesktop}\FolderLens"; Filename: "{app}\versions\{#BuildId}\FolderLens.App.exe"; WorkingDir: "{app}\versions\{#BuildId}"; Tasks: desktopicon

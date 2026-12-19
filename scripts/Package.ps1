@@ -8,6 +8,7 @@ $manifest=Get-Content (Join-Path $ArtifactRoot 'release-manifest.json') -Raw | C
 $appRoot=Join-Path $ArtifactRoot 'app'
 $packageFiles=@(Get-PackageFiles $appRoot $manifest)
 $shell=Get-ScriptShell
+& "$PSScriptRoot\Test-ImageAssociations.ps1"
 $null=Invoke-LoggedProcess $shell @('-NoProfile','-ExecutionPolicy','Bypass','-File',"$PSScriptRoot\Verify-Release.ps1",'-ArtifactRoot',$ArtifactRoot,'-ManifestOnly') (Join-Path $ArtifactRoot 'logs\before-package')
 $null=Invoke-LoggedProcess $shell @('-NoProfile','-ExecutionPolicy','Bypass','-File',"$PSScriptRoot\Package-Source.ps1",'-ArtifactRoot',$ArtifactRoot) (Join-Path $ArtifactRoot 'logs\source-package')
 $packageRoot=Join-Path $script:ProjectRoot ('artifacts\packages\'+$manifest.buildId)

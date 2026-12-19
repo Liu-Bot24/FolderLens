@@ -6,6 +6,6 @@
 
 查看器会固定切图顺序。直接打开图片时，先等所在目录的条目提交完毕，再从同级文件的完整结果选择图片。目录树继续在后台扫描。这样无论选第一批里的图片还是后面的图片，左右切换都能到达同目录最后一张。
 
-安装器更新当前用户的 FolderLens 打开命令和显示名。保留已有程序文件名以兼容系统的常用应用记录，不写扩展名默认值和 UserChoice。
+安装器更新当前用户的 FolderLens 打开命令和显示名。每种图片和 RAW 后缀均注册到 SupportedTypes、OpenWithProgids 和应用功能列表，统一调用同一个查看器。保留原程序文件名，默认程序和“打开方式”使用记录由 Windows 管理。
 
-验证涵盖真实单实例转发、`--verify-explicit-file-open` 和 `--verify-explorer-image`。最后一项会进入全屏，需要独立运行。安装后还需核对系统返回的 JPG 菜单项名称和目标路径。
+验证涵盖真实单实例转发、`--verify-explicit-file-open` 和 `--verify-explorer-image`。最后一项会进入全屏，需要独立运行。打包时对照程序支持的后缀。安装后用 `scripts/Test-ImageAssociations.ps1 -InstalledAppRoot <程序目录>` 核对当前用户的注册和路径，另取 JPG、JPEG、PNG、WebP 的实际右键子菜单确认显示名称及数量。仅查单个后缀的推荐列表可能命中原有使用记录。
