@@ -40,7 +40,10 @@ public sealed partial class MainWindow
     {
         if(!FullScreenMedia||!directoryMode.CrossFolders||direction==0||resultHandle is not {} original||
            !TrySubmittedBrowserFilter(out var query)||selected is not {} origin||catalog is not {} store||
-           replacingRoot||queryBusy||scanTask is {IsCompleted:false})return;
+           replacingRoot||queryBusy||scanTask is {IsCompleted:false}&&!BrowserSequenceLocked)return;
+        // An automatic recheck may still be running after file activation.
+        // The viewer owns a frozen snapshot. OpenRoot retires the old scan only
+        // after the adjacent directory has a readable, selected media item.
         if(directoryStep is not null)
         {
             if(direction==directoryDirection)return;

@@ -59,7 +59,22 @@ public sealed partial class MainWindow
             File.Copy(args[option+1],Path.Combine(right,"02.mp4"));
             await File.WriteAllBytesAsync(Path.Combine(right,"03.png"),png);
             await OpenActivation(ActivationRequest.Parse([Path.Combine(left,"01.png")]));
-            await Expect(left,"01.png");await RunViewerAction(ViewerAction.Next);
+            await Expect(left,"01.png");
+            // The active viewer has a complete immutable sequence, even when a watcher
+            // starts rechecking that directory just before the next key arrives.
+            var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            verifyReconcileBarrier=async token=>{entered.TrySetResult();await release.Task.WaitAsync(token);};
+            reconcilePending=true;
+            var pending=Reconcile();
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(8));
+                report["beforeVideo"]=new{scanPending=scanTask is {IsCompleted:false},queryBusy,
+                    fullScreen,FullScreenMedia,locked=BrowserSequenceLocked,canStep=HasMediaStep(1),directoryMode.CrossFolders};
+                await RunViewerAction(ViewerAction.Next);
+            }
+            finally{verifyReconcileBarrier=null;release.TrySetResult();await pending;}
             await WaitUntil(()=>!previewLoading&&previewReadySelection==selection,TimeSpan.FromSeconds(6));
             if(!fullScreen||root!=right||selected?.Name!="02.mp4"||selected.Kind!="video"||previewFailure is not null)
                 throw new InvalidOperationException("未跨到视频："+FileTitle.Text+" / "+QualityLabel.Text);
