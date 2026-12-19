@@ -25,8 +25,9 @@ public partial class LensApplication : Application
         {
             string[] command=Environment.GetCommandLineArgs();string directory=await AppPaths.DataDirectory(command);
             if(FolderLens.Core.DevelopmentDiagnostics.Enabled)diagnosticDirectory=Path.Combine(directory,"logs");
-            var broker=await SingleInstanceBroker.Acquire(directory,ActivationRequest.Parse(command) with{RequestedForeground=launchForeground});if(broker is null){Exit();return;}
-            var main=new MainWindow{InstanceBroker=broker,InitialDataDirectory=directory};window=main;
+            var activation=ActivationRequest.Parse(command[1..]) with{RequestedForeground=launchForeground};
+            var broker=await SingleInstanceBroker.Acquire(directory,activation);if(broker is null){Exit();return;}
+            var main=new MainWindow{InstanceBroker=broker,InitialDataDirectory=directory,InitialActivation=activation};window=main;
             if(command.Contains("--verify-refresh"))
             {
                 bool wide=command.Contains("--verify-wide");

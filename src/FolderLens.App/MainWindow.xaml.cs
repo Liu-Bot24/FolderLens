@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
 {
     internal SingleInstanceBroker? InstanceBroker {get;set;}
     internal string? InitialDataDirectory {get;set;}
+    internal ActivationRequest InitialActivation {get;init;}=new(null,null);
     private readonly SemaphoreSlim rootChangeGate=new(1,1);
     private readonly WorkRetirement browserWork=new();
     private FilterSpec? scannedPolicy,lastAppliedFilter;
@@ -168,19 +169,17 @@ public sealed partial class MainWindow : Window
             if(args.Contains("--verify-refresh")){initialization.Dispose();await VerifyRefresh();return;}
             // An address/tree request made during initialization owns startup.
             // Restoring the last session must not replace that newer user intent.
-            if(directoryEntryRequest>0)return;
-            int openIndex=Array.IndexOf(args,"--open"),rootIndex=Array.IndexOf(args,"--root");
-            if(openIndex>=0&&openIndex+1<args.Length)await OpenPath(args[openIndex+1]);
-            else if(rootIndex>=0&&rootIndex+1<args.Length)await OpenRoot(args[rootIndex+1]);
+            if(directoryEntryRequest>0||pendingFileOpen is not null)return;
+            if(InitialActivation.File is not null||InitialActivation.Root is not null)await OpenActivation(InitialActivation);
             else
             {
                 var session=await settings.Load<SavedView>("last-session.json");
-                if(directoryEntryRequest>0||closing)return;
+                if(directoryEntryRequest>0||pendingFileOpen is not null||closing)return;
                 if(session is not null)await RestoreSavedView(session with{SelectedPath=null,ScrollAnchorPath=null,ScrollOffset=0,Preview=null});
                 else
                 {
                     var last=await settings.Load<string>("last-root.json");
-                    if(directoryEntryRequest==0&&!closing&&last is not null)await OpenRoot(last);
+                    if(directoryEntryRequest==0&&pendingFileOpen is null&&!closing&&last is not null)await OpenRoot(last);
                 }
             }
         }
@@ -393,12 +392,16 @@ public sealed partial class MainWindow : Window
             }
             string activeRoot=root,activeId=rootId;long activeEpoch=epoch;scanScheduler.Prefer(activeId);
             RootChangeMonitor CreateScanMonitor()=>new(activeRoot,()=>DispatcherQueue.TryEnqueue(()=>{if(activeId!=rootId||activeEpoch!=epoch||replacingRoot||closing)return;reconcilePending=true;_=Reconcile();}),catalog,activeId,activeEpoch,[dataDirectory]);
+            // Entering a viewer freezes its sequence. For an Explorer image,
+            // publish all siblings together, not the first scan packet.
+            var siblings=fileOpen is {ShowImageViewer:true}?new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously):null;
             var report=new Progress<ScanProgress>(p=>
             {
                 if(activeId!=rootId || activeEpoch!=epoch || replacingRoot || closing)return;scanProgress[activeId]=(p,DateTimeOffset.UtcNow);
                 Status.Text=(advanced?.DirectoryScope is {Length:>0}?"后台根目录扫描：":"")+$"已发现 {p.Files:N0} 个文件 · {p.Directories:N0} 个目录 · {p.Errors:N0} 个错误 · {p.State switch{"ready"=>"扫描完成","partial"=>"部分目录未完成","cancelled"=>"已取消",_=>"正在扫描"}}";
                 if(Stopwatch.GetTimestamp()>=nextTreeRefresh){nextTreeRefresh=Stopwatch.GetTimestamp()+Stopwatch.Frequency;QueueTreeRefresh();_=RefreshCollectionsAfterScan();}
-                bool fileAwaitingPublication=p.Files>0&&pendingFileOpen is {} requestedFile&&OwnsFileOpen(requestedFile);
+                if(siblings is not null&&pendingFileOpen is {ShowImageViewer:true})return;
+                bool fileAwaitingPublication=p.Files>0&&pendingFileOpen is {Failure:null} requestedFile&&OwnsFileOpen(requestedFile);
                 if(fileAwaitingPublication&&queryBusy)automaticQueryPending=true;
                 else if(fileAwaitingPublication||scanPreviewRefresh.TryBegin(p.Files,resultHandle is not null,queryBusy,BrowserSequenceLocked,Stopwatch.GetElapsedTime(0)))
                 {
@@ -410,7 +413,8 @@ public sealed partial class MainWindow : Window
             ExclusionSpec[] exclusions=ScanExclusions(acceptedFilter);
             string? scanWorker=verifyScanWorkerExecutable??ScanWorkerClient.FindExecutable(ScanWorkerDirectory);
             var rootToken=scanStop.Token;
-            var indexer=new DirectoryIndexer(catalog,scanWorker){Scheduler=scanScheduler};
+            var indexer=new DirectoryIndexer(catalog,scanWorker){Scheduler=scanScheduler,
+                RootDirectoryScanned=siblings is null?null:()=>siblings.TrySetResult()};
             activeBackgroundScan=new(activeId,activeRoot,activeEpoch,scannedPolicy,indexer.Priority,scanScheduler,lifetime.Token,
                 // Re-enumeration does not invalidate unchanged media metadata.
                 async token=>{var result=await indexer.Scan(activeId,activeRoot,activeEpoch,recursive,exclusions,report,token);if(verifyBackgroundScanCompletionBarrier is {} barrier)await barrier(token);return result;},CreateScanMonitor);
@@ -421,6 +425,11 @@ public sealed partial class MainWindow : Window
             PreferScanDirectory(activeId,acceptedFilter.DirectoryScope);
             UpdateBrowserEmptyState();
             rootChangeGate.Release();acquired=false;
+            if(siblings is not null)
+            {
+                await Task.WhenAny(siblings.Task,openedScanTask);
+                if(requested!=rootChangeVersion||closing||rootToken.IsCancellationRequested)return;
+            }
             await RefreshQuery(preserveViewport:true,scanPreview:true);
             var completedScan=await openedScanTask;
             if(verifyScanBarrier is not null)await verifyScanBarrier(rootToken);
@@ -780,11 +789,12 @@ public sealed partial class MainWindow : Window
         if(closing||updatingBrowser||sender is not ListViewBase view||SelectionPreview(view) is not FileRow row||ReferenceEquals(selected,row))return;
         await SelectPreview(row,preserveViewportIntent:restoringBrowserSelection);
     }
-    private async Task SelectPreview(FileRow row,bool preserveViewportIntent=false)
+    private async Task SelectPreview(FileRow row,bool preserveViewportIntent=false,PendingFileOpen? fileOpen=null)
     {
         verifyPreviewStage?.Invoke("selection");
         using var operation=browserWork.Enter();if(operation is null||closing)return;
         if(!preserveViewportIntent)AcceptBrowserInteraction();
+        long interaction=browserInteractionVersion,viewerRevision=viewerModeRevision;
         browserSelectionRequest++;
         ResetViewerGesture();
         rawPreviewOnly=false;
@@ -831,6 +841,15 @@ public sealed partial class MainWindow : Window
         catch(OperationCanceledException){RecordPreviewStage(current,"cancelled");if(current==selection&&!token.IsCancellationRequested&&!closing){ClearImage();ShowPreviewError(new IOException("文件列表已变化，请重新选择此文件。"));}}
         catch(Exception ex){if(current==selection&&!closing){ClearImage();ShowPreviewError(ex);}}
         finally{if(current==selection&&!closing){FinishPreview();if(previewStage is not ("failed" or "cancelled"))RecordPreviewStage(current,"finished");verifyPreviewStage?.Invoke("finished");}}
+        // Explorer opens the requested image in the same viewer as a double
+        // click. A newer selection, request, or viewer action owns the window.
+        if(rendered&&fileOpen is {ShowImageViewer:true}&&current==selection&&!closing&&
+            !token.IsCancellationRequested&&!fileOpen.Cancellation.IsCancellationRequested&&
+            fileOpen.RootVersion==rootChangeVersion&&fileOpen.Navigation==directoryNavigationRequest&&pendingFileOpen is null&&
+            interaction==browserInteractionVersion&&viewerRevision==viewerModeRevision&&
+            ReferenceEquals(row,selected)&&row.Kind=="image"&&fitBitmap is not null&&previewFailure is null&&
+            string.Equals(SourcePath(row),fileOpen.Path,StringComparison.OrdinalIgnoreCase))
+            await EnterFullScreen();
         if(rendered)await CompleteStaticPreviewPixels(row,current,token);
         if(current==selection&&!closing&&!offlinePreview&&row.Kind=="image")await LoadSelectedExif(row,current,token);
     }

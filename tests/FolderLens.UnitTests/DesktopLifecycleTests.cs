@@ -7,6 +7,25 @@ namespace FolderLens.UnitTests;
 public sealed class DesktopLifecycleTests
 {
     [Fact]
+    public void ExplorerPathIsNotAShortcutLaunch()
+    {
+        const string file=@"D:\相册 & 测试\DSC 03623 🖼.jpg";
+        var explorer=ActivationRequest.Parse([file]);
+        Assert.Equal(file,explorer.File);
+        Assert.True(explorer.ShowImageViewer);
+        Assert.Null(ActivationRequest.Parse([file,file]).File);
+        Assert.False(ActivationRequest.Parse([]).ShowImageViewer);
+        Assert.False(ActivationRequest.Parse(["--open",file]).ShowImageViewer);
+        Assert.Equal(file,ActivationRequest.Parse([file,"--data-dir",@"D:\isolated"]).File);
+        Assert.Equal(file,ActivationRequest.Parse(["--data-dir",@"D:\isolated",file]).File);
+        Assert.Null(ActivationRequest.Parse([]).File);
+        Assert.Null(ActivationRequest.Parse(["--data-dir",file]).File);
+        Assert.Null(ActivationRequest.Parse(["--verify-refresh","--verify-video-card",file]).File);
+        Assert.Null(ActivationRequest.Parse(["--root",@"D:\相册"]).File);
+        Assert.Equal(file,ActivationRequest.Parse(["--open",file]).File);
+    }
+
+    [Fact]
     public async Task SecondaryLaunchForwardsToOwnerAndOwnershipCanBeReacquired()
     {
         string directory=Path.Combine(Path.GetTempPath(),"FolderLens-instance-tests",Guid.NewGuid().ToString("N"));
@@ -14,7 +33,8 @@ public sealed class DesktopLifecycleTests
         using var cancellation=new CancellationTokenSource();
         var received=new TaskCompletionSource<ActivationRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
         var listener=primary.Run(request=>{received.TrySetResult(request);return Task.CompletedTask;},cancellation.Token);
-        var request=new ActivationRequest(null,@"D:\图库\示例 🖼.jpg");
+        var request=ActivationRequest.Parse([@"D:\图库\示例 🖼.jpg"]);
+        Assert.True(request.ShowImageViewer);
         try
         {
             Assert.Null(await SingleInstanceBroker.Acquire(directory,request));

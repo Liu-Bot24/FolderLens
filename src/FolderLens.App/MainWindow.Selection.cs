@@ -31,7 +31,7 @@ public sealed partial class MainWindow
         bool prior=syncingBrowserSelection;syncingBrowserSelection=true;
         try{RevealBrowserRow(row);view.SelectedItem=row;view.ScrollIntoView(row);}finally{syncingBrowserSelection=prior;}
         if(fileOpen is not null)pendingFileOpen=null;
-        var preview=SelectPreview(row);long adopted=browserSelectionRequest;await preview;
+        var preview=SelectPreview(row,fileOpen:fileOpen);long adopted=browserSelectionRequest;await preview;
         return adopted==browserSelectionRequest&&!closing&&!cancellation.IsCancellationRequested&&ReferenceEquals(selected,row);
     }
     private HashSet<FileRow> firstPageRows=[];

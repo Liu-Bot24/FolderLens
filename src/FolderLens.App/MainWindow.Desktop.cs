@@ -105,7 +105,7 @@ public sealed partial class MainWindow
             DispatcherQueue.TryEnqueue(async()=>
             {
                 if(closing)return;WindowFocus.Show(this,request.RequestedForeground);
-                try{if(!string.IsNullOrEmpty(request.File))await OpenPath(request.File);else if(!string.IsNullOrEmpty(request.Root)){RootPath.Text=request.Root;await OpenRoot(request.Root);}}
+                try{await OpenActivation(request);}
                 catch(Exception ex){ShowError(ex);}
             });return Task.CompletedTask;
         },lifetime.Token);}catch(Exception ex){DispatcherQueue.TryEnqueue(()=>ShowError(ex));}

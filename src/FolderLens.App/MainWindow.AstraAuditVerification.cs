@@ -100,6 +100,82 @@ public sealed partial class MainWindow
         report["nativeTreeExactSpelling"]=true;report["caseSensitiveFilesystem"]="NOT_RUN: enabling the isolated directory flag was denied by Windows";report["status"]="PASS";
     }
 
+    private async Task VerifyExplorerImage(string source,Dictionary<string,object> report)
+    {
+        string folder=Path.Combine(source,"资源管理器 & 图片");
+        Directory.CreateDirectory(folder);
+        string first=Path.Combine(folder,"DSC 01 原图.jpg"),second=Path.Combine(folder,"DSC 02 图片.jpg");
+        async Task MakePhoto(string path,int width)
+        {
+            using var bitmap=new CanvasRenderTarget(ImageCanvas,width,360,96);
+            using(var draw=bitmap.CreateDrawingSession())draw.Clear(width==640?Microsoft.UI.Colors.Teal:Microsoft.UI.Colors.Maroon);
+            await bitmap.SaveAsync(path,CanvasBitmapFileFormat.Jpeg);
+        }
+        await MakePhoto(first,640);
+        await MakePhoto(second,720);
+        async Task Check(string path,int width,string stage)
+        {
+            await OpenActivation(ActivationRequest.Parse([path]));
+            await WaitUntil(()=>!queryBusy&&!previewLoading,TimeSpan.FromSeconds(10));
+            report[stage]=new{fullScreen,immersive,title=FileTitle.Text,sourceWidth,sourceHeight,ready=selection==previewReadySelection,
+                index=selected?.Ordinal,count=resultHandle?.Count,presenter=AppWindow.Presenter.Kind.ToString()};
+            if(!fullScreen||!immersive||AppWindow.Presenter.Kind!=Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen||
+                selected?.Name!=Path.GetFileName(path)||!ReferenceEquals(selected,ActiveBrowser.SelectedItem)||
+                previewReadySelection!=selection||fitBitmap is null||previewFailure is not null||sourceWidth!=width||sourceHeight!=360)
+                throw new InvalidOperationException("资源管理器打开图片后未在查看器显示指定原图。");
+        }
+        try
+        {
+            await Check(second,720,"open");
+            await Check(first,640,"replace");
+            await RunViewerAction(ViewerAction.Next);
+            await WaitUntil(()=>selected?.Name==Path.GetFileName(second)&&previewReadySelection==selection&&!previewLoading,TimeSpan.FromSeconds(8));
+            if(!fullScreen||sourceWidth!=720)throw new InvalidOperationException("查看器未切换到同目录下一张。");
+            await RunViewerAction(ViewerAction.ReturnBrowser);
+            if(fullScreen||immersive||!ReferenceEquals(ActiveBrowser.SelectedItem,selected)||selected?.Name!=Path.GetFileName(second))
+                throw new InvalidOperationException("返回列表没有保留所选文件。");
+            report["siblingAndReturn"]=true;
+            await OpenActivation(ActivationRequest.Parse(["--open",first]));
+            if(fullScreen||immersive||selected?.Name!=Path.GetFileName(first))throw new InvalidOperationException("显式 --open 的列表预览行为被改变。");
+            string text=Path.Combine(folder,"说明.txt");await File.WriteAllTextAsync(text,"FolderLens");
+            await OpenActivation(ActivationRequest.Parse([text]));
+            if(fullScreen||immersive||selected?.Kind!="text")throw new InvalidOperationException("非图片被当成全屏图片。");
+            report["otherEntriesPreserved"]=true;
+            string many=Path.Combine(source,"大批量");Directory.CreateDirectory(many);
+            for(int i=0;i<477;i++)File.Copy(i==377?second:first,Path.Combine(many,$"image-{i:D3}.jpg"));
+            var nested=Directory.CreateDirectory(Path.Combine(many,"子文件夹")).FullName;
+            File.Copy(second,Path.Combine(nested,"other.jpg"));
+            await Check(Path.Combine(many,"image-377.jpg"),720,"deep");
+            var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            verifyBackgroundScanCompletionBarrier=async token=>{entered.TrySetResult();await release.Task.WaitAsync(token);};
+            var early=Check(Path.Combine(many,"image-001.jpg"),640,"early");
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(12));
+                await WaitUntil(()=>fullScreen&&selected?.Name=="image-001.jpg"&&previewReadySelection==selection,TimeSpan.FromSeconds(8));
+                if(early.IsCompleted||resultHandle?.Count!=477)throw new InvalidOperationException("完整目录扫描返回前没有显示所有同级项。");
+                report["viewerBeforeTreeComplete"]=true;
+            }
+            finally{verifyBackgroundScanCompletionBarrier=null;release.TrySetResult();await early;}
+            if(resultHandle?.Count!=477)throw new InvalidOperationException("提前打开图片后列表缺少同目录文件。");
+            await RunViewerAction(ViewerAction.Last);
+            await WaitUntil(()=>selected?.Name=="image-476.jpg"&&previewReadySelection==selection&&!previewLoading,TimeSpan.FromSeconds(8));
+            report["completeFolderReachable"]=true;
+            string broken=Path.Combine(folder,"损坏.jpg");
+            await File.WriteAllTextAsync(broken,"Not a JPEG");
+            await OpenActivation(ActivationRequest.Parse([broken]));
+            if(fullScreen||immersive||selected?.Name!=Path.GetFileName(broken)||previewFailure is null)
+                throw new InvalidOperationException("损坏的图片未保留错误提示。");
+            report["badImageStaysInBrowser"]=true;
+            var info=System.Diagnostics.FileVersionInfo.GetVersionInfo(Environment.ProcessPath!);
+            if(info.FileDescription!="FolderLens"||info.ProductName!="FolderLens")throw new InvalidOperationException("资源管理器应用名称不正确。");
+            report["applicationName"]=info.FileDescription;
+            report["status"]="PASS";
+        }
+        finally{await ReturnToBrowser();}
+    }
+
     private async Task VerifyExplicitFileOpen(string source,Dictionary<string,object> report)
     {
         await OpenRoot(source);if(metadataTask is not null)await metadataTask;
@@ -140,6 +216,7 @@ public sealed partial class MainWindow
                 if(action=="stop")CancelScan(this,new());
                 pageRelease.TrySetResult();await pending.WaitAsync(TimeSpan.FromSeconds(15));
                 if(replacement is not null)await replacement.WaitAsync(TimeSpan.FromSeconds(15));
+                report["delayed"+action]=new{title=FileTitle.Text,quality=QualityLabel.Text,status=Status.Text,selected=selected?.Name};
                 if(action=="replace"&&selected?.Name!="file-298.png"||action=="stop"&&selected is not null||
                     action=="fail"&&!Status.Text.StartsWith("操作未完成：",StringComparison.Ordinal))
                     throw new InvalidOperationException("Delayed file activation lost ownership or its error: "+action);

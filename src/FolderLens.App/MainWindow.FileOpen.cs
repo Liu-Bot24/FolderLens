@@ -1,18 +1,27 @@
 using FolderLens.Core;
+using FolderLens.Infrastructure;
 using Microsoft.UI.Xaml.Controls;
 
 namespace FolderLens.App;
 
 public sealed partial class MainWindow
 {
-    private sealed class PendingFileOpen(string path,long interaction,CancellationTokenSource cancellation)
+    private async Task OpenActivation(ActivationRequest request)
     {
+        if(!string.IsNullOrEmpty(request.File))await OpenPath(request.File,request.ShowImageViewer);
+        else if(!string.IsNullOrEmpty(request.Root)){RootPath.Text=request.Root;await OpenRoot(request.Root);}
+    }
+
+    private sealed class PendingFileOpen(string path,long interaction,CancellationTokenSource cancellation,bool showImageViewer)
+    {
+        public bool ShowImageViewer {get;}=showImageViewer;
         public string Path {get;}=path;
         public long Interaction {get;}=interaction;
         public CancellationTokenSource Cancellation {get;}=cancellation;
         public long RootVersion {get;set;}=-1;
         public long Navigation {get;set;}=-1;
         public Task? LocationTask {get;set;}
+        public Exception? Failure {get;set;}
     }
     private PendingFileOpen? pendingFileOpen;
     private void CancelPendingFileOpen()
@@ -24,11 +33,12 @@ public sealed partial class MainWindow
         &&!request.Cancellation.IsCancellationRequested&&request.Interaction==browserInteractionVersion
         &&(request.RootVersion<0||request.RootVersion==rootChangeVersion&&request.Navigation==directoryNavigationRequest);
 
-    private async Task OpenPath(string path)
+    private async Task OpenPath(string path,bool showImageViewer=false)
     {
         CancelPendingFileOpen();path=Path.GetFullPath(path);
         using var cancellation=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        var request=new PendingFileOpen(path,browserInteractionVersion,cancellation);pendingFileOpen=request;
+        var request=new PendingFileOpen(path,browserInteractionVersion,cancellation,showImageViewer&&FileKinds.Candidate(path)=="image");
+        pendingFileOpen=request;
         try
         {
             bool directory=await prefetchSourceProbe.IsDirectory(path,cancellation.Token);
@@ -37,7 +47,8 @@ public sealed partial class MainWindow
             string parent=Path.GetDirectoryName(path)??throw new ArgumentException("文件路径无效。");
             // Explicit file activation starts a neutral browser query. Keep the
             // user's hidden-file choice; never reveal every hidden file silently.
-            var filter=new FilterSpec{RootId=rootId.Length>0?rootId:"file-open",Kinds=[],ShowHidden=ShowHidden.IsChecked==true,Grouping=folderGrouping};
+            var filter=new FilterSpec{RootId=rootId.Length>0?rootId:"file-open",Kinds=[],ShowHidden=ShowHidden.IsChecked==true,
+                Grouping=folderGrouping,MaxFolderLevels=request.ShowImageViewer?1:null};
             var view=new SavedView(parent,filter,null,0,DetailsMode.IsChecked==true);
             await OpenRoot(parent,preserveDirectoryScope:true,restoredView:view,fileOpen:request,
                 canAccept:()=>OwnsFileOpen(request),onAccepted:()=>{request.RootVersion=rootChangeVersion;request.Navigation=directoryNavigationRequest;});
@@ -45,6 +56,11 @@ public sealed partial class MainWindow
             if(OwnsFileOpen(request)&&request.RootVersion>=0)
             {
                 pendingFileOpen=null;
+                if(request.Failure is {} failure)
+                {
+                    FileTitle.Text=Path.GetFileName(path);QualityLabel.Text=UserMessages.Error(failure);ShowError(failure);
+                    return;
+                }
                 string message=browserScanError is not null?"当前已加载的文件中没有找到指定文件，请先处理文件夹扫描错误。":
                     "没有在当前列表中找到指定文件。它可能已移动、无法访问，或被“显示隐藏文件”设置排除。";
                 FileTitle.Text=Path.GetFileName(path);QualityLabel.Text=message;Status.Text=message;
@@ -55,7 +71,7 @@ public sealed partial class MainWindow
     }
     private Task TryConsumeFileOpen()
     {
-        if(pendingFileOpen is not {} request||request.RootVersion<0||!OwnsFileOpen(request)||catalog is null)return Task.CompletedTask;
+        if(pendingFileOpen is not {Failure:null} request||request.RootVersion<0||!OwnsFileOpen(request)||catalog is null)return Task.CompletedTask;
         return request.LocationTask is {IsCompleted:false} active?active:request.LocationTask=ConsumeFileOpen(request);
     }
     private async Task ConsumeFileOpen(PendingFileOpen request)
@@ -73,7 +89,7 @@ public sealed partial class MainWindow
                 // read. Detach only at the synchronous selection commit point.
                 await SelectBrowserOrdinal(source,checked((int)ordinal.Value),token,request);
             }
-            else if(firstPageSequence.FirstOrDefault(row=>row.RelativePath==relative) is {} row)
+            else if(!request.ShowImageViewer&&firstPageSequence.FirstOrDefault(row=>row.RelativePath==relative) is {} row)
             {
                 pendingFileOpen=null;BeginBrowserMovement();
                 bool prior=syncingBrowserSelection;syncingBrowserSelection=true;
@@ -83,6 +99,11 @@ public sealed partial class MainWindow
             }
         }
         catch(OperationCanceledException){}
-        catch(Exception error){if(OwnsFileOpen(request)){pendingFileOpen=null;ShowError(error);}}
+        catch(Exception error)
+        {
+            // A final scan progress notification may overwrite the status
+            // bar before OpenPath returns. Retain the error only for its owner.
+            if(OwnsFileOpen(request)){request.Failure=error;ShowError(error);}
+        }
     }
 }

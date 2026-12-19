@@ -90,6 +90,7 @@ public sealed partial class MainWindow
             if(arguments.Contains("--verify-audit-parent")){await VerifyAuditParentNavigation(source,report);return;}
             if(arguments.Contains("--verify-diagnostic-policy")){await VerifyDiagnosticPolicy(source,report);return;}
             if(arguments.Contains("--verify-rotated-fit")){await VerifyRotatedFitResolution(source,report);return;}
+            if(arguments.Contains("--verify-explorer-image")){await VerifyExplorerImage(source,report);return;}
             if(arguments.Contains("--verify-explicit-file-open")){await VerifyExplicitFileOpen(source,report);return;}
             if(arguments.Contains("--verify-tree-case-selection")){VerifyTreeCaseSelection(source,report);return;}
             if(arguments.Contains("--verify-collection-directory-context")){await VerifyCollectionDirectoryContext(source,report);return;}

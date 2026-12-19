@@ -4,6 +4,8 @@
   <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained><SelfContained>true</SelfContained><RuntimeIdentifier>win-x64</RuntimeIdentifier>
   <PublishTrimmed>false</PublishTrimmed><PublishSingleFile>false</PublishSingleFile>
   <ApplicationManifest>app.manifest</ApplicationManifest>
+  <AssemblyTitle>FolderLens</AssemblyTitle>
+  <Product>FolderLens</Product>
   <ApplicationIcon>Assets\FolderLens.ico</ApplicationIcon>
  </PropertyGroup>
  <ItemGroup><ProjectReference Include="../FolderLens.Infrastructure/FolderLens.Infrastructure.csproj"/><PackageReference Include="Microsoft.WindowsAppSDK"/><PackageReference Include="Microsoft.Graphics.Win2D"/><PackageReference Include="CommunityToolkit.Mvvm"/></ItemGroup>

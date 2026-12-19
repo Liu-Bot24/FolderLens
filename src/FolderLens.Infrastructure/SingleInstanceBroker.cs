@@ -9,10 +9,23 @@ namespace FolderLens.Infrastructure;
 public sealed record ActivationRequest(string? Root,string? File)
 {
     public long RequestedForeground {get;init;}
+    public bool ShowImageViewer {get;init;}
+
+    // Arguments start after argv[0]. Explorer's Open With command supplies a
+    // single, fully qualified positional path. Never consume a switch value
+    // (the profile directory, a test fixture, etc.) as a shell activation.
     public static ActivationRequest Parse(string[] arguments)
     {
         string? Value(string option){int index=Array.IndexOf(arguments,option);return index>=0&&index+1<arguments.Length?arguments[index+1]:null;}
-        return new(Value("--root"),Value("--open"));
+        if(arguments.Contains("--root")||arguments.Contains("--open"))return new(Value("--root"),Value("--open"));
+        string? path=null;
+        for(int i=0;i<arguments.Length;i++)
+        {
+            if(arguments[i]=="--data-dir"&&i+1<arguments.Length){i++;continue;}
+            if(path is not null||!Path.IsPathFullyQualified(arguments[i]))return new(null,null);
+            path=arguments[i];
+        }
+        return new(null,path){ShowImageViewer=path is not null};
     }
 }
 

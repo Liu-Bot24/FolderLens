@@ -15,6 +15,8 @@ public sealed class DirectoryIndexer(CatalogStore catalog,string? scanWorkerExec
 {
     public ScanPriority Priority {get;}=new();
     public ScanScheduler? Scheduler {get;init;}
+    // The root is committed before potentially slow descendant scans finish.
+    public Action? RootDirectoryScanned {get;init;}
     private async Task<T> Scheduled<T>(string root,CancellationToken token,Func<Task<T>> work)
     {using var turn=Scheduler is null?null:await Scheduler.Enter(root,token).ConfigureAwait(false);return await work().ConfigureAwait(false);}
     private sealed class DirectoryCursor((string Id,string Path,bool Subtree) work,IAsyncEnumerator<ScanDirectoryPacket> packets)
@@ -212,6 +214,7 @@ public sealed class DirectoryIndexer(CatalogStore catalog,string? scanWorkerExec
                             if(current.State!="present"||cursor.PhysicalIdentity is null||current.PhysicalIdentity!=cursor.PhysicalIdentity||current.ResolvedLocation!=cursor.ResolvedLocation)
                                 throw new IOException("DirectoryChanged");
                             await Reconcile(rootId,epoch,scanId,id,directoryEntries,cancellation).ConfigureAwait(false);dirs++;terminal=true;
+                            if(relative.Length==0&&scopeRelative is null)RootDirectoryScanned?.Invoke();
                         }
                         else if(packet.State=="excluded")
                         {incomplete|=packet.ErrorCode=="DeferredOffline";if(relative.Length==0)availability="unknown";await ExcludeDirectory(rootId,epoch,scanId,id,relative,packet.ErrorCode??"Excluded",cancellation).ConfigureAwait(false);terminal=true;}

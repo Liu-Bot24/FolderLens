@@ -34,11 +34,17 @@ UninstallDisplayIcon={app}\versions\{#BuildId}\FolderLens.App.exe
 CloseApplications=yes
 RestartApplications=no
 SetupLogging=yes
+ChangesAssociations=yes
 UsePreviousAppDir=yes
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 #include SourceFileList
+[Registry]
+; Keep the per-user Open With entry current across versioned installations.
+; Do not set any extension default or overwrite UserChoice.
+Root: HKCU; Subkey: "Software\Classes\Applications\FolderLens.App.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "FolderLens"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\Applications\FolderLens.App.exe\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\versions\{#BuildId}\FolderLens.App.exe"" ""%1"""; Flags: uninsdeletevalue uninsdeletekeyifempty
 [Icons]
 Name: "{autoprograms}\FolderLens"; Filename: "{app}\versions\{#BuildId}\FolderLens.App.exe"; WorkingDir: "{app}\versions\{#BuildId}"; Check: not WizardNoIcons
 Name: "{autodesktop}\FolderLens"; Filename: "{app}\versions\{#BuildId}\FolderLens.App.exe"; WorkingDir: "{app}\versions\{#BuildId}"; Tasks: desktopicon
