@@ -13,7 +13,9 @@ public sealed partial class MainWindow
         suppressFilters=true;SelectTag(Category,"all");suppressFilters=false;
         async Task SelectAudio()
         {
-            await OpenRoot(source,true);await RefreshQuery();
+            await OpenRoot(source,true);if(scanTask is not null)await scanTask;
+            if(queryBusy)await queryCompletion;
+            await RefreshQuery();
             long ordinal=await catalog!.FindOrdinal(resultHandle!.Id,Path.GetFileName(path))??throw new InvalidOperationException("Missing audio recovery fixture.");
             await SelectBrowserOrdinal(results!,checked((int)ordinal),lifetime.Token);
         }
@@ -40,11 +42,22 @@ public sealed partial class MainWindow
             var playing=audio!;
             if(playing.AudioDevice is not null)throw new InvalidOperationException("试听意外固定到特定音频设备。");
             await WaitUntil(()=>playing.PlaybackSession.Position.TotalMilliseconds>100,TimeSpan.FromSeconds(5));
-            StopAudio();
-            // Queued native callbacks from the disposed session must leave later selection alone.
-            selection++;selected=null;AudioState.Text="新文件";
-            await Task.Delay(250);
-            if(audio is not null||AudioState.Text!="新文件"||audioTimer.IsRunning)throw new InvalidOperationException("旧音频回调改变了新文件状态。");
+            long audioRequest=selection;
+            bool live=false;
+            QueueAudioEvent(playing,audioRequest,()=>live=true);
+            await WaitUntil(()=>live,TimeSpan.FromSeconds(3));
+            // Keep the ListView selection and its active preview in agreement.
+            // A synthetic null selection lets a publication restore the old WAV.
+            long next=await catalog!.FindOrdinal(resultHandle!.Id,Path.Combine("A","image-00.png"))??throw new InvalidOperationException("Missing next fixture.");
+            if(!await SelectBrowserOrdinal(results!,checked((int)next),lifetime.Token)||selected?.Kind!="image"||audio is not null)
+                throw new InvalidOperationException("选择图片没有停止旧音频。");
+            var newFile=selected;long newRequest=selection;AudioState.Text="新文件";
+            QueueAudioEvent(playing,audioRequest,()=>AudioState.Text="旧音频");
+            var drained=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            DispatcherQueue.TryEnqueue(()=>drained.TrySetResult());
+            await drained.Task.WaitAsync(TimeSpan.FromSeconds(3));await Task.Delay(250);
+            if(audio is not null||AudioState.Text!="新文件"||audioTimer.IsRunning||newRequest!=selection||!ReferenceEquals(newFile,selected))
+                throw new InvalidOperationException("旧音频回调改变了新文件状态。");
             if(!ReferenceEquals(binding,FilesGrid.ItemsSource)||heartbeats<5)throw new InvalidOperationException("试听失败或恢复打断了浏览界面。");
             report["retryPlaysWithSystemDefaultDevice"]=true;
             report["oldCallbacksDoNotChangeNewSelection"]=true;

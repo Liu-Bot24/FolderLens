@@ -48,6 +48,13 @@ public sealed partial class MainWindow
     private Action? verifyAudioSourceCreating;
     private Func<Task>? verifyAudioResolved;
     private long audioOpening=-1;
+    private void QueueAudioEvent(MediaPlayer owner,long request,Action action)
+    {
+        DispatcherQueue.TryEnqueue(()=>
+        {
+            if(!closing&&request==selection&&ReferenceEquals(audio,owner))action();
+        });
+    }
     private async Task PlayAudioCore()
     {
         using var work=browserWork.Enter();
@@ -63,7 +70,7 @@ public sealed partial class MainWindow
                 if(current!=selection||closing||token.IsCancellationRequested||!ReferenceEquals(selected,row))return;
                 player=new MediaPlayer{AutoPlay=false,Volume=AudioVolume.Value,IsMuted=AudioMute.IsChecked==true};
                 audio=player;var captured=player;
-                void OnCurrent(Action action)=>DispatcherQueue.TryEnqueue(()=>{if(!closing&&current==selection&&ReferenceEquals(audio,captured))action();});
+                void OnCurrent(Action action)=>QueueAudioEvent(captured,current,action);
                 void Opened(MediaPlayer sender,object args)=>OnCurrent(()=>{ApplyAudioRate();AudioState.Text="";UpdateAudioControls();});
                 void StateChanged(MediaPlaybackSession sender,object args)=>OnCurrent(UpdateAudioControls);
                 void Ended(MediaPlayer sender,object args)=>OnCurrent(()=>{AudioState.Text="播放结束。";UpdateAudioControls();});

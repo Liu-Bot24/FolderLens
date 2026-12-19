@@ -35,7 +35,12 @@ public sealed partial class MainWindow
         var propertyEntered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var propertyReleased=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);int propertyReads=0;
         verifyVideoPropertiesRead=async token=>{if(++propertyReads==1){propertyEntered.TrySetResult();await propertyReleased.Task.WaitAsync(token);}};
-        var ongoingProperties=LoadRowProperties(earlyVideo);
+        if(!earlyVideo.DemandedPropertiesLoaded)throw new InvalidOperationException("视频属性未进入可复用状态。");
+        var cached=LoadRowProperties(earlyVideo);
+        if(!cached.IsCompletedSuccessfully||propertyReads!=0)throw new InvalidOperationException("普通请求绕过了已加载的视频属性。");
+        report["cachedPropertiesReused"]=true;
+        // Only an explicit refresh bypasses the already-loaded fast path.
+        var ongoingProperties=LoadRowProperties(earlyVideo,refresh:true);
         try
         {
             await propertyEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
