@@ -111,6 +111,7 @@
         "videoProbe",
         "videoCover",
         "markdownRender",
+        "pdfPreview",
         "scanDirectory",
         "textRead",
         "textSearch"

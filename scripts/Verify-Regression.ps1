@@ -13,6 +13,7 @@ if(-not(Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Application entry is
 $cases=@(
  'scan-audit-r2','scan-audit-r3','scan-audit-r4-empty','scan-audit-r4-results','scan-audit-r4-busy',
  'thumbnail-priority','menu-availability','browser-status','collections','quick-collections','pro-feedback','startup-profile','capacity-ui','format-choices','filter-panel','navigation-roots','tree-current-folder','wheel-distance','prefetch-adoption','prefetch-turnaround','prepared-cache',
+ 'raw-pairs','content-kinds','quick-preview','functional-pixels','functional-jpeg','functional-pixel-boundaries',
  'fit-lock','press-gesture','filmstrip','viewer-information','selection-appearance','directory-filter','collection-markdown','collection-pending-close',
  'collection-observation','collection-batches','markdown-retries','audio-recovery','audio-retention','video-card','keyboard-completion','preview-close','preview-pending-close',
  'root-from-viewer','selection-race','slide-tick-race','slide-error','scan-navigation','shell-refresh-navigation','video-lifetime','independent-query','audio-freshness','format-background-race'

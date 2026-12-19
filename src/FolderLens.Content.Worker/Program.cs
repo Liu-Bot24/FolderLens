@@ -28,6 +28,16 @@ while(pipe.IsConnected)
             var data=await textSession.Execute(request);
             response=response with{Status="ok",Metadata=JsonSerializer.SerializeToElement(data,WorkerProtocol.Json)};
         }
+        else if(request.Operation=="pdfPreview")
+        {
+            if(request.DeadlineUtc is not {} deadline||deadline<=DateTimeOffset.UtcNow)throw new TimeoutException();
+            var input=JsonSerializer.Deserialize<ApprovedInput>(await File.ReadAllTextAsync(Path.Combine(directory,request.FileRef.InputToken+".input.json")),WorkerProtocol.Json)??throw new InvalidDataException();
+            var parameters=request.Parameters?.Deserialize<PdfPreviewParameters>(WorkerProtocol.Json)??throw new InvalidDataException();
+            inspectingSource=true;
+            var page=await PdfPreview.Render(input,parameters,Path.Combine(directory,request.RequestId+".png"),deadline);
+            inspectingSource=false;
+            response=response with{Status="ok",AssetToken=request.RequestId,AssetFormat="png",Metadata=page};
+        }
         else if(request.Operation=="mediaRange")
         {
             var input=JsonSerializer.Deserialize<ApprovedInput>(await File.ReadAllTextAsync(Path.Combine(directory,request.FileRef.InputToken+".input.json")),WorkerProtocol.Json)??throw new InvalidDataException();
@@ -94,6 +104,7 @@ while(pipe.IsConnected)
             IOException {Message:"CloudReadNotApproved"}=>"CloudReadNotApproved",
             IOException when ContentTextSession.Supports(request.Operation)=>"TextIoError",
             IOException when inspectingSource=>"SourceIoError",
+            _ when request.Operation=="pdfPreview"=>"PdfCannotRender",
             _=>ContentTextSession.Supports(request.Operation)?"TextFailed":"MarkdownFailed"
         };
         response=response with{Status="failed",ErrorCode=error,Metadata=JsonSerializer.SerializeToElement(new{isFinal=true})};

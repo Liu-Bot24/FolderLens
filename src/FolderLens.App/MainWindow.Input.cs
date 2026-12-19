@@ -59,6 +59,8 @@ public sealed partial class MainWindow
 
     private void InitializeViewerInput()
     {
+        FilesGrid.PreviewKeyDown+=QuickPreviewKeyDown;
+        FilesList.PreviewKeyDown+=QuickPreviewKeyDown;
         // Accelerators and routed keys share the same action table and guard, including focus in a Win2D surface.
         foreach(var binding in ViewerBindings)
         {
@@ -105,7 +107,7 @@ public sealed partial class MainWindow
     }
     private bool CanRunViewerBinding(ViewerBinding binding,DependencyObject? source)
     {
-        if(closing||ViewerPopupOwnsInput(source))return false;
+        if(closing||quickPreview is not null||ViewerPopupOwnsInput(source))return false;
         if(binding.Action==ViewerAction.ParentFolder)return CanNavigateParent;
         if(binding.Action is ViewerAction.Help or ViewerAction.Find or ViewerAction.OpenFolder or ViewerAction.FocusPath or ViewerAction.Refresh or ViewerAction.BackFolder or ViewerAction.ForwardFolder)return true;
         if(binding.Action==ViewerAction.ToggleFullScreen)return selected is not null||results?.Count>0;
@@ -150,7 +152,7 @@ public sealed partial class MainWindow
     {for(var node=source;node is not null;node=VisualTreeHelper.GetParent(node))if(ReferenceEquals(node,PreviewSurface))return true;return false;}
     private bool IsInFileList(DependencyObject? source)
     {for(var node=source;node is not null;node=VisualTreeHelper.GetParent(node))if(ReferenceEquals(node,FilesGrid)||ReferenceEquals(node,FilesList))return true;return false;}
-    private static VirtualKeyModifiers ViewerModifiers()
+    internal static VirtualKeyModifiers ViewerModifiers()
     {
         VirtualKeyModifiers result=0;
         foreach(var key in new[]{(VirtualKey.Control,VirtualKeyModifiers.Control),(VirtualKey.Shift,VirtualKeyModifiers.Shift),(VirtualKey.Menu,VirtualKeyModifiers.Menu),(VirtualKey.LeftWindows,VirtualKeyModifiers.Windows),(VirtualKey.RightWindows,VirtualKeyModifiers.Windows)})

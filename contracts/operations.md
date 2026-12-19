@@ -8,7 +8,7 @@
 
 `compactThumbnail` 默认 false，仅 thumbnail/rawEmbedded 可用，且不能与 pixelOutput 同用。照片与无 alpha RAW 预览可返回 `assetFormat=jpeg`（token.jpg），其余返回 png（token.png）。未提供 assetFormat 的既有图片资产仍按 PNG 处理。持久缓存 `.thumb` 根据头部读取 PNG/JPEG，旧 `.png` 缓存可继续读取。
 
-这些新增字段要求 `folderlens-0.1.6-tile-rows` 同版本握手。接口默认仍保留编码输出；App 显示入口用 `RequestPixels`，目标框超出二进制预算时采用原有编码路径。
+以上操作和 PDF 单页快速查看要求 `folderlens-0.1.7-quick-preview` 同版本握手。接口默认仍保留编码输出；App 显示入口用 `RequestPixels`，目标框超出二进制预算时采用原有编码路径。
 
 `tileColumns` 默认为 1。只有静态、单页、frameIndex=pageIndex=0、pixelOutput=true 的 fullTile 允许连续 2–4 列。tileX 为首列，tileY 为所在行。每一列必须在原图范围内，最后一列和底部按原图裁边。整批仍是一张紧密 RGBA8 矩形，宿主按原坐标拆为至多四个独立位图。单次传输不超过 16 MiB，不能跨行或越过缺口。动画保持逐块请求。
 
@@ -16,6 +16,7 @@
 
 | operation | parameters必需字段与限制 | ok响应载荷 |
 |---|---|---|
+| pdfPreview | pageIndex 从 0 起，maxWidth 和 maxHeight 为 32 至 3072，仅读取指定的 PDF（不超过 256 MiB），12 秒时限 | 只返回一页 PNG 的 assetToken，以及 pageIndex、pages、width、height。不返回任何交互内容。 |
 | capabilities | 无fileRef，parameters为空ImageParameters默认值；deadline≤30s；使用同一worker预算 | isFinal、RuntimeCapabilities，实际版本、每格式providerAvailable/basicDecodeStatus/fixtureSha256/fullMatrixStatus；加载或基础样本通过不等于完整格式兼容 |
 | probe | readDetails 布尔值，默认 true；false 只读取尺寸、格式、动图与页数，true 额外读取 EXIF/色彩等详细信息 | 基础 metadata 始终返回；readDetails=false 不读取、不返回 details，也不把未请求的信息标记为失败 |
 | thumbnail / fit | targetWidth/targetHeight正整数；frameIndex≥0；fit只contain，不隐式crop | quality、surface或assetToken二选一；actual尺寸/原始尺寸/方向/Provider |

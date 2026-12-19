@@ -8,6 +8,7 @@
   <PackageReference Include="xunit.runner.visualstudio"><PrivateAssets>all</PrivateAssets></PackageReference>
   <PackageReference Include="Microsoft.NET.Test.Sdk"/>
   <Compile Include="../../src/FolderLens.App/AppPaths.cs" Link="AppPaths.cs"/>
+  <Compile Include="../../src/FolderLens.App/PreviewVerificationPdf.cs" Link="PreviewVerificationPdf.cs"/>
   <Compile Include="../../src/FolderLens.App/UserMessages.cs" Link="UserMessages.cs"/>
   <Compile Include="../../src/FolderLens.Media.Worker/BmffImageFormat.cs" Link="BmffImageFormat.cs"/>
   <Compile Include="../../src/FolderLens.Media.Worker/RawDecoder.cs" Link="RawDecoder.cs"/>

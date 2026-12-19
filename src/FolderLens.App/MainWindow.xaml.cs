@@ -136,6 +136,7 @@ public sealed partial class MainWindow : Window
                 if(current is not null)worker=Path.Combine(current.FullName,"src","FolderLens.Media.Worker","bin","Release","net10.0-windows10.0.26100.0","win-x64","FolderLens.Media.Worker.exe");
             }
             verificationComponents["media"]=Path.GetRelativePath(AppContext.BaseDirectory,worker);
+            quickPictureWorker=new(worker,Path.Combine(RuntimeDataDirectory,"temp","quick-image"),WorkerPriority.Visible);
             previewWorker=new(worker,Path.Combine(RuntimeDataDirectory,"temp","preview"));thumbnailWorker=new(worker,Path.Combine(RuntimeDataDirectory,"temp","thumbnails"),WorkerPriority.Visible);metadataWorker=new(worker,Path.Combine(RuntimeDataDirectory,"temp","metadata"),WorkerPriority.Metadata);prefetchWorker=new(worker,Path.Combine(RuntimeDataDirectory,"temp","prefetch"),WorkerPriority.Prefetch);
             secondThumbnailWorker=new(worker,Path.Combine(RuntimeDataDirectory,"temp","thumbnails-2"),WorkerPriority.Visible);
             thumbnailPool.Enqueue(thumbnailWorker);thumbnailPool.Enqueue(secondThumbnailWorker);
@@ -155,6 +156,7 @@ public sealed partial class MainWindow : Window
             StartupStage("providerIdentity");
             capabilityTask=ReadRuntimeCapabilities();
             string contentExecutable=Path.Combine(AppContext.BaseDirectory,"content-worker","FolderLens.Content.Worker.exe");var contentRoot=new DirectoryInfo(AppContext.BaseDirectory);while(contentRoot is not null&&!File.Exists(Path.Combine(contentRoot.FullName,"FolderLens.slnx")))contentRoot=contentRoot.Parent;if(!deployedVerification&&!File.Exists(contentExecutable)&&contentRoot is not null)contentExecutable=Path.Combine(contentRoot.FullName,"src","FolderLens.Content.Worker","bin","Release","net10.0-windows10.0.26100.0","win-x64","FolderLens.Content.Worker.exe");contentWorker=new(contentExecutable,Path.Combine(RuntimeDataDirectory,"temp","markdown"));textThumbnailWorker=new(contentExecutable,Path.Combine(RuntimeDataDirectory,"temp","text-thumbnails"),WorkerPriority.Visible);
+            quickDocumentWorker=new(contentExecutable,Path.Combine(RuntimeDataDirectory,"temp","quick-document"),WorkerPriority.Visible);
             classificationWorker=new(contentExecutable,Path.Combine(RuntimeDataDirectory,"temp","classification"),WorkerPriority.Metadata);
             verificationComponents["content"]=Path.GetRelativePath(AppContext.BaseDirectory,contentExecutable);
             verificationComponents["scan"]=Path.GetRelativePath(AppContext.BaseDirectory,ScanWorkerClient.FindExecutable()??Path.Combine(AppContext.BaseDirectory,"scan-worker","FolderLens.Scan.Worker.exe"));
@@ -1646,7 +1648,7 @@ public sealed partial class MainWindow : Window
             if(catalog is not null&&resultHandle is {} displayed){resultHandle=null;await Cleanup(()=>catalog.ReleaseSnapshot(displayed.Id));}
             if(verifyClosingState is not null)await Cleanup(verifyClosingState);
             await Cleanup(()=>prefetchSourceProbe.DisposeAsync().AsTask());
-            foreach(var worker in new[]{prefetchWorker,previewWorker,thumbnailWorker,secondThumbnailWorker,metadataWorker,contentWorker,textThumbnailWorker,classificationWorker}.Concat(extraThumbnailWorkers))if(worker is not null)await Cleanup(()=>worker.DisposeAsync().AsTask());
+            foreach(var worker in new[]{prefetchWorker,previewWorker,thumbnailWorker,secondThumbnailWorker,metadataWorker,contentWorker,textThumbnailWorker,classificationWorker,quickPictureWorker,quickDocumentWorker}.Concat(extraThumbnailWorkers))if(worker is not null)await Cleanup(()=>worker.DisposeAsync().AsTask());
             if(thumbnailCache is not null)await Cleanup(()=>thumbnailCache.DisposeAsync().AsTask());
             if(browsingStorage is not null&&markdownRuntimeRetirement.IsCompletedSuccessfully)await Cleanup(()=>browsingStorage.DisposeAsync().AsTask());
             else if(catalog is not null){await Cleanup(()=>catalog.DisposeAsync().AsTask());if(browsingStorage is not null)RecordWebView("MarkdownRuntime not retired; retaining temporary session directory");}

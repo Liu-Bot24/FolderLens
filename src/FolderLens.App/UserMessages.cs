@@ -13,6 +13,9 @@ public static class UserMessages
         {
             "FileChanged"=>"文件已更改，请刷新后重试。",
             "UnsupportedCodec"=>"暂不支持此文件的编码，可用其他应用打开。",
+            "PdfPreviewLimit"=>"PDF 过大，无法快速查看，请用 PDF 阅读器打开。",
+            "PdfCannotRender" or "PdfInvalidPath" or "PdfPreviewBounds"=>"无法显示此 PDF。请检查文件是否加密或损坏。",
+            "PdfPageMissing"=>"这一页不存在，请重新打开 PDF。",
             "DecodeFailed" or "ProbeFailed"=>"此次未能读取文件内容，请重新打开重试。",
             "Timeout"=>"读取超时，请稍后重试。",
             "ResourceLimit" or "OutOfMemory"=>"可用资源不足，请关闭不需要的预览后重试。",

@@ -7,6 +7,15 @@ namespace FolderLens.Contracts;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RequestContext(string RootId,long RootEpoch,long QueryGeneration,long SelectionGeneration,long FileVersion,long PathRevision,string? ResultSessionId=null);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PdfPreviewParameters(int PageIndex,int MaxWidth,int MaxHeight)
+{
+    public void Validate()
+    {
+        if(PageIndex<0||MaxWidth is <32 or >3072||MaxHeight is <32 or >3072)
+            throw new InvalidDataException("PdfPreviewBounds");
+    }
+}
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record InputReference(string EntryId,string InputToken);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ResourceBudget(long MemoryBytes=2L*1024*1024*1024,long TempBytes=1024L*1024*1024,long CpuThreads=4,long MaxPixels=300_000_000,long MaxOutputBytes=128L*1024*1024);
@@ -87,7 +96,7 @@ public sealed record WorkerEnvelope
 public static class WorkerProtocol
 {
     public const int MaxControlBytes=1024*1024;
-    public const string BuildId="folderlens-0.1.6-tile-rows";
+    public const string BuildId="folderlens-0.1.7-quick-preview";
     public static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,DefaultIgnoreCondition=JsonIgnoreCondition.WhenWritingNull,MaxDepth=32};
     public static async Task Write(Stream stream,WorkerEnvelope message,CancellationToken cancellation=default)
     {

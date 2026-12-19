@@ -175,6 +175,11 @@ public sealed class WorkerClient : IAsyncDisposable
         return reply.Message.Metadata!.Value.GetProperty("capabilities").Deserialize<RuntimeCapabilities>(WorkerProtocol.Json)??throw new InvalidDataException("Invalid capability report.");
     }
     public Task<ImageReply> RenderMarkdown(string path,RequestContext context,CancellationToken cancellation,string? encoding=null,SourceFileStamp? sourceStamp=null,bool allowCloud=false)=>RequestCore(path,"markdownRender",context,new{maxInputBytes=8388608,maxAstNodes=100000,maxHtmlBytes=16777216,encoding},cancellation,sourceStamp,false,allowCloud:allowCloud);
+    public Task<ImageReply> PreviewPdf(string path,RequestContext context,PdfPreviewParameters page,SourceFileStamp stamp,CancellationToken cancellation,bool allowCloud=false)
+    {
+        page.Validate();
+        return RequestCore(path,"pdfPreview",context,page,cancellation,stamp,false,allowCloud:allowCloud);
+    }
     public Task<ImageReply> ReadMediaRange(string path,string? range,RequestContext context,SourceFileStamp sourceStamp,CancellationToken cancellation)=>RequestCore(path,"mediaRange",context,new{range},cancellation,sourceStamp,true);
     public Task<ImageReply> RequestData(string path,string operation,RequestContext context,object parameters,CancellationToken cancellation,SourceFileStamp? sourceStamp=null,bool allowCloud=false)
     {
@@ -202,9 +207,9 @@ public sealed class WorkerClient : IAsyncDisposable
             idleTimer.Change(Timeout.InfiniteTimeSpan,Timeout.InfiniteTimeSpan);
             var reclaim=idleReclaimTask;idleReclaimTask=Task.CompletedTask;await reclaim.ConfigureAwait(false);
             deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellation,lease.PressureCancellation);
-            double seconds=operation=="textExcerpt"?5:operation=="markdownRender"?3:operation=="capabilities"||dataOnly?30:priority!=WorkerPriority.Foreground?10:60;
+            double seconds=operation=="textExcerpt"?5:operation=="markdownRender"?3:operation=="pdfPreview"?12:operation=="capabilities"||dataOnly?30:priority!=WorkerPriority.Foreground?10:60;
             deadline.CancelAfter(TimeSpan.FromSeconds(seconds));var token=deadline.Token;
-            long memoryLimit=operation=="markdownRender"||dataOnly?1L<<30:2L<<30;
+            long memoryLimit=operation is "markdownRender" or "pdfPreview"||dataOnly?1L<<30:2L<<30;
             memoryLimit=Math.Min(memoryLimit,Math.Max(256L<<20,resources.Snapshot.HardLimitBytes/2));
             if(process is null||process.HasExited)await Start(token,lease.CpuThreads,memoryLimit).ConfigureAwait(false);
             if(producedAssets.Count>=512)throw new WorkerResourceLimitException("待释放的媒体预览过多，请关闭旧预览后重试。");
