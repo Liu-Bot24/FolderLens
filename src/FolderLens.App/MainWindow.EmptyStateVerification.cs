@@ -54,9 +54,49 @@ public sealed partial class MainWindow
         }
         BrowserEmptyState.Width=double.NaN;Shell.UpdateLayout();report["centeredWidths"]=new[]{260,520};
         string empty=Path.Combine(dataDirectory,"empty");Directory.CreateDirectory(empty);
-        await OpenRoot(empty);if(metadataTask is not null)await metadataTask;
+        async Task OpenEmpty(string stage)
+        {
+            await OpenRoot(empty);
+            if(metadataTask is not null)await metadataTask;
+            report[stage]=new{queryBusy,scanning=scanTask is {IsCompleted:false},title=BrowserEmptyTitle.Text};
+            // Opening a root installs a watcher that may already have
+            // requested another scan. Await that work before checking idle UI.
+            await WaitUntil(()=>activeBackgroundScan is null,TimeSpan.FromSeconds(10));
+            await SettleFunctionalCollection().WaitAsync(TimeSpan.FromSeconds(10));
+            // Scan I/O finishing and its UI continuation are separate events.
+            // Observe the live loading view without triggering another query.
+            try
+            {
+                await WaitUntil(()=>scanTask is not {IsCompleted:false}&&!queryBusy&&
+                    BrowserLoadingState.Visibility==Visibility.Collapsed,TimeSpan.FromSeconds(10));
+            }
+            finally
+            {
+                report[stage+"After"]=new{queryBusy,scanning=scanTask is {IsCompleted:false},
+                    title=BrowserEmptyTitle.Text,spinner=BrowserLoadingState.Visibility.ToString(),queryRequest};
+            }
+        }
+        await OpenEmpty("emptyOpen");
         if(BrowserEmptyState.Visibility!=Visibility.Visible||BrowserEmptyTitle.Text!="当前视图没有可显示的文件")throw new InvalidOperationException("真实空目录状态不明确。");
         await Capture("empty");
+        // A late scan notification may already be publishing the final
+        // query. Exercise the loading state and its transition to empty.
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        verifyCandidateBarrier=token=>{entered.TrySetResult();return release.Task.WaitAsync(token);};
+        var refresh=RefreshQuery(scanPreview:true);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            report["inFlightTitle"]=BrowserEmptyTitle.Text;
+            if(!queryBusy||BrowserLoadingState.Visibility!=Visibility.Visible||
+                BrowserEmptyState.Visibility!=Visibility.Visible||BrowserEmptyTitle.Text!="正在查找符合条件的文件")
+                throw new InvalidOperationException("读取结果期间过早显示空目录。");
+        }
+        finally{verifyCandidateBarrier=null;release.TrySetResult();await refresh;}
+        if(queryBusy||BrowserLoadingState.Visibility!=Visibility.Collapsed||
+            BrowserEmptyState.Visibility!=Visibility.Visible||BrowserEmptyTitle.Text!="当前视图没有可显示的文件")
+            throw new InvalidOperationException("查询结束后空目录状态未恢复。");
         DetailsMode.IsChecked=true;ToggleView(DetailsMode,new());Shell.UpdateLayout();
         var headerBounds=DetailsHeaderScroll.TransformToVisual(Shell).TransformBounds(new Windows.Foundation.Rect(0,0,DetailsHeaderScroll.ActualWidth,DetailsHeaderScroll.ActualHeight));
         var emptyBounds=BrowserEmptyState.TransformToVisual(Shell).TransformBounds(new Windows.Foundation.Rect(0,0,BrowserEmptyState.ActualWidth,BrowserEmptyState.ActualHeight));
@@ -70,7 +110,7 @@ public sealed partial class MainWindow
         CancelScan(this,new RoutedEventArgs());
         if(BrowserEmptyTitle.Text!="扫描已停止")throw new InvalidOperationException("停止后仍提示等待扫描。");
         pendingScan.TrySetResult();scanTask=priorScan;
-        await OpenRoot(empty);if(metadataTask is not null)await metadataTask;
+        await OpenEmpty("emptyReopen");
         verifyCandidateBarrier=_=>throw new UnauthorizedAccessException("无法读取当前目录。");
         try{await RefreshQuery();}finally{verifyCandidateBarrier=null;}
         report["failurePresentation"]=new{title=BrowserEmptyTitle.Text,description=BrowserEmptyDescription.Text,summary=ResultSummary.Text};

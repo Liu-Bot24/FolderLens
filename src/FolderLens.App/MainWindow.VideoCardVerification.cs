@@ -130,7 +130,17 @@ public sealed partial class MainWindow
             if(row.Thumbnail is null)throw new InvalidOperationException($"批量视频封面失败 {i}: {row.ThumbnailError}");
             if(i%4==0)
             {
-                if(!await SelectBrowserOrdinal(requested,i,lifetime.Token)||!ReferenceEquals(row,selected))
+                if(i==0)
+                {
+                    await WaitUntil(()=>!queryBusy&&!browserMovementPending,TimeSpan.FromSeconds(10));
+                    await RefreshQuery(scanPreview:true);
+                    report["coverSourceRetired"]=!ReferenceEquals(results,requested);
+                    report["coverRowRetained"]=ReferenceEquals(results?[i],row);
+                }
+                // A retained row still belongs to the control, but the old
+                // page provider is disposed. Select the same row in the live view.
+                if(results is not {} live||!ReferenceEquals(live[i],row)||!HasThumbnailViewport(row)||
+                    i==0&&ReferenceEquals(requested,live)||!await SelectBrowserOrdinal(live,i,lifetime.Token)||!ReferenceEquals(row,selected))
                     throw new InvalidOperationException("视频滚动期间选中项发生变化。");
                 if(previewReadySelection!=selection||fitBitmap is null)throw new InvalidOperationException("批量封面期间前台预览失败。");
             }
