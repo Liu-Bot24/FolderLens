@@ -57,8 +57,9 @@ public sealed partial class MainWindow
     private async Task SetCrossDirectory(bool enabled)
     {
         if(directoryMode.CrossFolders==enabled)return;
+        if(!enabled)directoryStep?.Cancel();
         directoryMode=directoryMode with{CrossFolders=enabled};
-        UpdateBrowseDepthLabel();
+        UpdateBrowseDepthLabel();UpdateCommandAvailability();
         try{if(settings is not null)await settings.Save("directory-view.json",directoryMode);}
         catch(Exception error){if(!closing)ShowError(error);}
     }
@@ -85,27 +86,35 @@ public sealed partial class MainWindow
         }
         catch(Exception error){RecordWebView("DirectoryIcon "+error.GetType().Name);}
     }
-    private async Task<bool> PrepareDirectoryRows(FilterSpec filter,CancellationToken cancellation)
+    private void UpdateDirectorySummary(ResultHandle handle)
     {
-        bool include=OrdinaryDirectory&&filter.CollectionId is null;
-        string? key=include?JsonSerializer.Serialize(new{root,epoch,directoryRevision,filter.DirectoryScope,filter.ShowHidden,filter.Exclusions,filter.DirectoryRules}):null;
-        if(directoryPages?.Key==key)return false;
-        DirectoryPageSource? next=null;
-        if(key is not null)
+        string summary=UserMessages.Results(handle.Count,handle.Pending,handle.Unresolvable,handle.IsPendingView);
+        ResultSummary.Text=directoryPages is { Count:>0 } pages
+            ?$"{pages.Count:N0} 个目录 · {summary}"
+            :summary+(handle.Count==0?(scanTask is {IsCompleted:false}?" · 正在查找更多文件":" · 当前没有可显示的文件"):"");
+    }
+    private string DirectoryKey(string folder,FilterSpec filter)=>JsonSerializer.Serialize(
+        new{folder,filter.ObservedRootEpoch,directoryRevision,filter.DirectoryScope,filter.ShowHidden,filter.Exclusions,filter.DirectoryRules});
+    private async Task<DirectoryPageSource> ReadDirectoryRows(string folder,FilterSpec filter,double width,bool paths,CancellationToken cancellation)
+    {
+        string key=DirectoryKey(folder,filter);
+        var listing=await directoryMode.Children(folder,filter with{Exclusions=ScanExclusions(filter,folder)},TreeListingDirectory,cancellation);
+        if(listing is null)throw new OperationCanceledException();
+        try
         {
-            var listing=await directoryMode.Children(root,filter with{Exclusions=ScanExclusions(filter)},TreeListingDirectory,cancellation);
-            if(listing is null)throw new OperationCanceledException();
-            try
-            {
-                var first=await listing.ReadPage(0,cancellation);
-                cancellation.ThrowIfCancellationRequested();
-                next=new(listing,key,GridCardWidth,gridShowPaths,first);
-            }
-            catch{await listing.DisposeAsync();throw;}
+            var first=await listing.ReadPage(0,cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            return new(listing,key,width,paths,first);
         }
+        catch{await listing.DisposeAsync();throw;}
+    }
+    private async Task PrepareDirectoryRows(FilterSpec filter,CancellationToken cancellation)
+    {
+        string? key=OrdinaryDirectory&&filter.CollectionId is null?DirectoryKey(root,filter):null;
+        if(directoryPages?.Key==key)return;
+        var next=key is null?null:await ReadDirectoryRows(root,filter,GridCardWidth,gridShowPaths,cancellation);
         var old=directoryPages;directoryPages=next;
         if(old is not null)await old.DisposeAsync();
-        return true;
     }
     private async Task ReleaseDirectoryPages()
     {
@@ -133,6 +142,13 @@ public sealed partial class MainWindow
         }
         catch(OperationCanceledException){}
         catch(Exception error){if(!closing&&row.Owner==directoryPages)ShowError(error);}
+    }
+    private async Task ActivateDirectoryAt(ListViewBase view,DependencyObject? source,DirectoryCard directory)
+    {
+        while(source is not null&&source!=view&&source is not Microsoft.UI.Xaml.Controls.Primitives.SelectorItem)
+            source=Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(source);
+        if(source is Microsoft.UI.Xaml.Controls.Primitives.SelectorItem container&&ReferenceEquals(view.ItemFromContainer(container),directory))
+            await OpenDirectoryCard(directory);
     }
     private async Task OpenDirectoryCard(DirectoryCard row)
     {

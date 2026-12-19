@@ -9,6 +9,8 @@ public sealed partial class MainWindow
         bool file=selected?.Item is not null;
         return action switch
         {
+            ViewerAction.Previous when FullScreenMedia=>HasMediaStep(-1),
+            ViewerAction.Next when FullScreenMedia=>HasMediaStep(1),
             ViewerAction.Previous or ViewerAction.First=>file&&selected!.Ordinal>0,
             ViewerAction.Next or ViewerAction.Last=>file&&selected!.Ordinal<(results?.Count??firstPageSequence.Length)-1,
             ViewerAction.ReturnBrowser=>immersive||fullScreen,

@@ -48,7 +48,7 @@ public sealed partial class MainWindow
             var number=new NumberBox{Header="最多查看几层",Minimum=1,Maximum=32767,Value=browseDepth??3,SmallChange=1,SpinButtonPlacementMode=NumberBoxSpinButtonPlacementMode.Inline};
             var error=new TextBlock{TextWrapping=TextWrapping.Wrap};
             var content=new StackPanel{Spacing=12};
-            content.Children.Add(new TextBlock{Text="当前文件夹算第 1 层。例如选择 3 层，将显示当前文件夹、子文件夹和孙级文件夹直接存放的文件。",TextWrapping=TextWrapping.Wrap});
+            content.Children.Add(new TextBlock{Text="当前目录算第 1 层。例如选择 3 层，将显示当前目录、子目录和孙级目录直接存放的文件。",TextWrapping=TextWrapping.Wrap});
             content.Children.Add(number);content.Children.Add(error);
             var dialog=new ContentDialog{XamlRoot=Shell.XamlRoot,Title="查看层级",Content=content,PrimaryButtonText="应用",CloseButtonText="取消",DefaultButton=ContentDialogButton.Primary};
             dialog.PrimaryButtonClick+=(_,args)=>

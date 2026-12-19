@@ -110,9 +110,9 @@ public sealed partial class MainWindow
             });return Task.CompletedTask;
         },lifetime.Token);}catch(Exception ex){DispatcherQueue.TryEnqueue(()=>ShowError(ex));}
     }
-    private ExclusionSpec[] ScanExclusions(FilterSpec? submitted=null)
+    private ExclusionSpec[] ScanExclusions(FilterSpec? submitted=null,string? basePath=null)
     {
-        var exclusions=(submitted?.Exclusions??advanced?.Exclusions??[]).ToList();string relative=Path.GetRelativePath(root,dataDirectory);
+        var exclusions=(submitted?.Exclusions??advanced?.Exclusions??[]).ToList();string relative=Path.GetRelativePath(basePath??root,dataDirectory);
         if(relative!="."&&!Path.IsPathRooted(relative)&&!relative.Split('\\','/').Contains(".."))exclusions.Add(new(relative,"skipScan"));
         return exclusions.ToArray();
     }

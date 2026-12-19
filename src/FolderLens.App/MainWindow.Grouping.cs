@@ -22,8 +22,8 @@ public sealed partial class MainWindow
             ToolTipService.SetToolTip(SortField,"全部文件排序");
             return;
         }
-        GroupingButton.Content=folderGrouping.Enabled?$"文件夹分组：{(folderGrouping.Levels=="all"?"全部层级":"仅下一级")} ▾":"文件夹分组：未启用 ▾";
-        ToolTipService.SetToolTip(GroupingButton,folderGrouping.Enabled?"先按文件夹顺序，再按组内文件顺序浏览；点击修改或关闭分组":"开启文件夹分组，分别设置文件夹顺序和组内文件顺序");
+        GroupingButton.Content=folderGrouping.Enabled?$"目录分组：{(folderGrouping.Levels=="all"?"全部层级":"仅下一级")} ▾":"目录分组：未启用 ▾";
+        ToolTipService.SetToolTip(GroupingButton,folderGrouping.Enabled?"先按目录顺序，再按组内文件顺序浏览；点击修改或关闭分组":"开启目录分组，分别设置目录顺序和组内文件顺序");
         ToolTipService.SetToolTip(SortField,folderGrouping.Enabled?"组内文件排序":"全部文件排序");
     }
     private void ToggleFolderGroup(object sender,RoutedEventArgs args)
@@ -41,7 +41,7 @@ public sealed partial class MainWindow
         if(sender is not FrameworkElement{DataContext:BrowserFileGroup group} element)return;
         AcceptBrowserInteraction();
         string path=group.Info.RelativePath;long revision=rootChangeVersion;
-        var menu=new MenuFlyout();var hide=new MenuFlyoutItem{Text="隐藏此文件夹及子文件夹",IsEnabled=path.Length>0};
+        var menu=new MenuFlyout();var hide=new MenuFlyoutItem{Text="隐藏此目录及子目录",IsEnabled=path.Length>0};
         hide.Click+=async(_,_)=>
         {
             try
@@ -52,7 +52,7 @@ public sealed partial class MainWindow
             }
             catch(Exception ex){ShowError(ex);}
         };
-        menu.Items.Add(hide);var edit=new MenuFlyoutItem{Text="文件夹筛选…"};edit.Click+=AdvancedFilters;menu.Items.Add(edit);
+        menu.Items.Add(hide);var edit=new MenuFlyoutItem{Text="目录筛选…"};edit.Click+=AdvancedFilters;menu.Items.Add(edit);
         menu.ShowAt(element,new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions{Position=args.GetPosition(element)});args.Handled=true;
     }
     private void ApplyDirectoryHideRule(string path)
@@ -106,22 +106,22 @@ public sealed partial class MainWindow
     {
         try
         {
-            var enabled=new CheckBox{Content="按文件夹分组",IsChecked=folderGrouping.Enabled};
+            var enabled=new CheckBox{Content="按目录分组",IsChecked=folderGrouping.Enabled};
             ComboBox Choice(string label,(string,string)[] values,string selected)
             {
                 var box=new ComboBox{Header=label,HorizontalAlignment=HorizontalAlignment.Stretch};
                 foreach(var (text,value) in values)box.Items.Add(new ComboBoxItem{Content=text,Tag=value});SelectTag(box,selected);return box;
             }
             var levels=Choice("分组层级",[("全部层级：保留目录层级，逐层分组","all"),("仅下一级：每组汇集所有深层文件","first")],folderGrouping.Levels);
-            var field=Choice("文件夹排序",[("容量","logicalBytes"),("名称","name"),("匹配文件数","matchCount")],folderGrouping.Field);
-            var direction=Choice("文件夹顺序",[("↓ 降序：从高到低","desc"),("↑ 升序：从低到高","asc")],folderGrouping.Direction);
+            var field=Choice("目录排序",[("容量","logicalBytes"),("名称","name"),("匹配文件数","matchCount")],folderGrouping.Field);
+            var direction=Choice("目录顺序",[("↓ 降序：从高到低","desc"),("↑ 升序：从低到高","asc")],folderGrouping.Direction);
             var scope=Choice("用于排名的容量",[("整个已扫描目录（所有文件类型）","all"),("当前筛选匹配文件","matches")],folderGrouping.CapacityScope);
             var options=new StackPanel{Spacing=12};options.Children.Add(levels);options.Children.Add(field);options.Children.Add(direction);options.Children.Add(scope);
             void SetEnabled(){foreach(var box in new[]{levels,field,direction,scope})box.IsEnabled=enabled.IsChecked==true;}
             SetEnabled();enabled.Checked+=(_,_)=>SetEnabled();enabled.Unchecked+=(_,_)=>SetEnabled();
             var panel=new StackPanel{Spacing=16,Width=430};panel.Children.Add(enabled);panel.Children.Add(options);
-            panel.Children.Add(new TextBlock{Text="组内文件继续使用主窗口的排序选项。图片仍按查看层级显示；当前文件夹中的文件单独成组。",TextWrapping=TextWrapping.Wrap});
-            var dialog=new ContentDialog{XamlRoot=Shell.XamlRoot,Title="文件夹分组",Content=panel,PrimaryButtonText="应用",CloseButtonText="取消"};
+            panel.Children.Add(new TextBlock{Text="组内文件继续使用主窗口的排序选项。图片仍按查看层级显示；当前目录中的文件单独成组。",TextWrapping=TextWrapping.Wrap});
+            var dialog=new ContentDialog{XamlRoot=Shell.XamlRoot,Title="目录分组",Content=panel,PrimaryButtonText="应用",CloseButtonText="取消"};
             if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;
             folderGrouping=new(enabled.IsChecked==true,Tag(levels),Tag(field),Tag(direction),Tag(scope));folderGrouping.Validate();UpdateGroupingButton();await RefreshQuery(preserveViewport:true);
         }
@@ -131,8 +131,8 @@ public sealed partial class MainWindow
     {
         groupedBrowserSource?.Dispose();
         if(groups.Count==0){groupedBrowserSource=null;browserGroups=null;flatBrowserItems=new(source.Count,index=>(FileRow)source[index]!,source.IndexOf);AttachBrowserView(flatBrowserItems);return;}
-        long end=0;foreach(var group in groups){if(group.Start!=end||group.Count<=0)throw new InvalidDataException("文件夹分组区间不连续。");end+=group.Count;}
-        if(end!=source.Count)throw new InvalidDataException("文件夹分组未覆盖完整结果。");
+        long end=0;foreach(var group in groups){if(group.Start!=end||group.Count<=0)throw new InvalidDataException("目录分组区间不连续。");end+=group.Count;}
+        if(end!=source.Count)throw new InvalidDataException("目录分组未覆盖完整结果。");
         flatBrowserItems=null;browserGroups=new(groups.Select(group=>new BrowserFileGroup(source,group)));
         groupedBrowserSource=new BrowserCollectionView(browserGroups);
         AttachBrowserView(groupedBrowserSource.View);

@@ -46,7 +46,7 @@ public sealed partial class MainWindow
         BrowserLoadingRing.IsActive=loading;
         long displayed=resultHandle?.Count??firstPageSequence.Length;
         BrowserLoadingText.Text=scanning
-            ?displayed==0?"正在加载首批文件…":"正在继续扫描文件夹，已显示 "+displayed.ToString("N0")+" 个文件…"
+            ?displayed==0?"正在加载首批文件…":"正在继续扫描目录，已显示 "+displayed.ToString("N0")+" 个文件…"
             :"正在整理文件列表…";
         // Observe the displayed controls, including the first page before a complete
         // snapshot exists. This presentation never binds or clears the result source.
@@ -60,24 +60,24 @@ public sealed partial class MainWindow
         {
             BrowserEmptyTitle.Text="暂时无法显示浏览结果";
             BrowserEmptyDescription.Text=error;
-            BrowserEmptyDetail.Text="请检查文件夹是否可访问，或调整筛选条件后重试。";
+            BrowserEmptyDetail.Text="请检查目录是否可访问，或调整筛选条件后重试。";
         }
         else if(initial)
         {
-            BrowserEmptyTitle.Text="从一个文件夹开始";
-            BrowserEmptyDescription.Text="集中浏览文件夹及各层子文件夹中的文件。";
-            BrowserEmptyDetail.Text="点击“打开文件夹”，或在顶部地址栏输入文件夹路径。";
+            BrowserEmptyTitle.Text="从一个目录开始";
+            BrowserEmptyDescription.Text="集中浏览目录及各层子目录中的文件。";
+            BrowserEmptyDetail.Text="点击“打开目录”，或在顶部地址栏输入目录路径。";
         }
         else if(replacingRoot||queryBusy||scanTask is {IsCompleted:false}&&!scanStop.IsCancellationRequested)
         {
-            BrowserEmptyTitle.Text=activeBackgroundScan is {} currentScan&&scanScheduler.IsWaiting(currentScan.RootId)?"正在安排此文件夹的扫描":replacingRoot?"正在打开文件夹":scanTask is {IsCompleted:false}?"正在扫描子文件夹":"正在查找符合条件的文件";
+            BrowserEmptyTitle.Text=activeBackgroundScan is {} currentScan&&scanScheduler.IsWaiting(currentScan.RootId)?"正在安排此目录的扫描":replacingRoot?"正在打开目录":scanTask is {IsCompleted:false}?"正在扫描子目录":"正在查找符合条件的文件";
             BrowserEmptyDescription.Text="首批文件准备好后会自动显示，随后继续加载。";
             BrowserEmptyDetail.Text=ScanStatusDescription();
         }
         else
         {
             BrowserEmptyTitle.Text=scanStop.IsCancellationRequested?"扫描已停止":"当前视图没有可显示的文件";
-            BrowserEmptyDescription.Text=scanStop.IsCancellationRequested?"已发现的文件仍保留。可使用顶部刷新按钮继续核对目录。":"可调整顶部的类型、搜索或筛选条件，或选择其他文件夹。";
+            BrowserEmptyDescription.Text=scanStop.IsCancellationRequested?"已发现的文件仍保留。可使用顶部刷新按钮继续核对目录。":"可调整顶部的类型、搜索或筛选条件，或选择其他目录。";
             BrowserEmptyDetail.Text=ResultSummary.Text+"\n"+Status.Text;
         }
     }

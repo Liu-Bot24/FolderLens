@@ -185,21 +185,21 @@ public sealed partial class MainWindow
                 case ViewerAction.ToggleBrowser: if(immersive||fullScreen)await ReturnToBrowser();else if(SelectedDirectory(ActiveBrowser) is {} directory)await OpenDirectoryCard(directory);else await EnterFullScreen();return;
                 case ViewerAction.ToggleWindowViewer: if(immersive||fullScreen)await ReturnToBrowser();else{await SetImmersive(true);FocusIfForeground(ImageInput,FocusState.Programmatic);}return;
                 case ViewerAction.ReturnBrowser: await ReturnToBrowser();return;
-                case ViewerAction.Previous: Navigate(-1);return;
-                case ViewerAction.Next: Navigate(1);return;
+                case ViewerAction.Previous: await StepViewer(-1);return;
+                case ViewerAction.Next: await StepViewer(1);return;
                 case ViewerAction.First: if(selected is not null)Navigate(-(int)selected.Ordinal);return;
                 case ViewerAction.Last: if(selected is not null)Navigate((results?.Count??firstPageSequence.Length)-1-(int)selected.Ordinal);return;
                 case ViewerAction.ContextMenu: ShowViewerContextMenu(new(ImageCanvas.ActualWidth/2,ImageCanvas.ActualHeight/2));return;
             }
             if(selected?.Kind is "text" or "markdown")
             {
-                if(action==ViewerAction.Left)Navigate(-1);else if(action==ViewerAction.Right)Navigate(1);
+                if(action==ViewerAction.Left)await StepViewer(-1);else if(action==ViewerAction.Right)await StepViewer(1);
                 else if(action is ViewerAction.Up or ViewerAction.Down)await PageReader(action==ViewerAction.Up?-1:1);
                 return;
             }
             if(selected?.Kind=="video")
             {
-                if(action==ViewerAction.Left)Navigate(-1);else if(action==ViewerAction.Right)Navigate(1);
+                if(action==ViewerAction.Left)await StepViewer(-1);else if(action==ViewerAction.Right)await StepViewer(1);
                 return;
             }
             if(fitBitmap is null||sourceWidth<=0||sourceHeight<=0||previewLoading)return;
@@ -208,7 +208,7 @@ public sealed partial class MainWindow
                 case ViewerAction.Left: case ViewerAction.Right: case ViewerAction.Up: case ViewerAction.Down:
                     if(ViewerHasOverflow())
                     {float step=(float)Math.Max(32,Math.Min(ImageCanvas.ActualWidth,ImageCanvas.ActualHeight)*.08);PanViewerScreen(action==ViewerAction.Left?new(step,0):action==ViewerAction.Right?new(-step,0):action==ViewerAction.Up?new(0,step):new(0,-step));await RefreshViewerPixels();}
-                    else if(action==ViewerAction.Left)Navigate(-1);else if(action==ViewerAction.Right)Navigate(1);return;
+                    else if(action==ViewerAction.Left)await StepViewer(-1);else if(action==ViewerAction.Right)await StepViewer(1);return;
                 case ViewerAction.ToggleFit:
                     if(viewerScaleIntent is ViewerScaleIntent.Default or ViewerScaleIntent.Fit && !ViewerHasOverflow())
                     {viewerScaleIntent=ViewerScaleIntent.Width;ApplyViewerScaleIntent();PanViewerToStart(vertical:true);}
@@ -325,6 +325,7 @@ public sealed partial class MainWindow
                 :PreviewSequence.Move(first.Select(row=>row.Kind).ToArray(),(int)origin.Ordinal,wheelNavigationSteps);
             if(stop.IsCancellationRequested||closing||version!=generation||selectionRequest!=browserSelectionRequest||!ReferenceEquals(selected,origin)||!ReferenceEquals(results,source)||source is null&&!ReferenceEquals(firstPageSequence,first))return;
             if(target!=origin.Ordinal)Navigate(checked((int)(target-origin.Ordinal)));
+            else if(wheelNavigationSteps!=0&&FullScreenMedia)await StepOutsideCurrentDirectory(Math.Sign(wheelNavigationSteps));
         }
         catch(OperationCanceledException){}
         finally{if(ReferenceEquals(wheelNavigationStop,stop)){wheelNavigationStop=null;wheelNavigationSteps=0;}}
@@ -489,6 +490,12 @@ public sealed partial class MainWindow
             var item=new MenuFlyoutItem{Text=label,IsEnabled=CanUseViewerAction(option.Item2)};item.Click+=async(_,_)=>await RunViewerAction(option.Item2);viewerContextMenu.Items.Add(item);
         }
         viewerContextMenu.Items.Add(new MenuFlyoutSeparator());
+        if(FullScreenMedia)
+        {
+            var cross=new ToggleMenuFlyoutItem{Text="全屏时跨目录浏览",IsChecked=directoryMode.CrossFolders};
+            cross.Click+=async(_,_)=>await SetCrossDirectory(cross.IsChecked);
+            viewerContextMenu.Items.Add(cross);
+        }
         if(selected?.Kind=="image"){var settingsItem=new MenuFlyoutItem{Text="图片查看设置…"};settingsItem.Click+=ConfigureImageViewing;viewerContextMenu.Items.Add(settingsItem);}
         var open=new MenuFlyoutItem{Text=FileCommandLabels.ExternalOpen,IsEnabled=selected?.Item is not null};open.Click+=ExternalOpen;viewerContextMenu.Items.Add(open);
         var copy=new MenuFlyoutItem{Text=FileCommandLabels.CopyPath,IsEnabled=selected?.Item is not null};copy.Click+=CopyPath;viewerContextMenu.Items.Add(copy);var reveal=new MenuFlyoutItem{Text=FileCommandLabels.Reveal,IsEnabled=selected?.Item is not null};reveal.Click+=Reveal;viewerContextMenu.Items.Add(reveal);

@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics.Imaging;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -42,7 +44,28 @@ public sealed partial class MainWindow
         Check(OrdinaryMode.IsChecked==true&&ThroughMode.IsChecked!=true&&CrossDirectorySwitch.IsOn&&ThroughDepthRow.Visibility==Visibility.Collapsed,"模式开关状态错误");
         await CaptureDirectoryDemo("modes",mode.Content);
         mode.Hide();await Task.Delay(120);
-        ActiveBrowser.SelectedIndex=0;
+        void SelectDirectory(int index)
+        {
+            var view=ActiveBrowser;var item=view.Items[index];
+            var peer=FrameworkElementAutomationPeer.FromElement(view)??FrameworkElementAutomationPeer.CreatePeerForElement(view);
+            ISelectionItemProvider provider=peer switch
+            {
+                GridViewAutomationPeer grid=>new GridViewItemDataAutomationPeer(item,grid),
+                ListViewAutomationPeer list=>new ListViewItemDataAutomationPeer(item,list),
+                _=>throw new InvalidOperationException("没有原生选择控件。")
+            };
+            provider.Select();
+        }
+        async Task ActivateDirectory(int index)
+        {
+            var view=ActiveBrowser;var item=(DirectoryCard)view.Items[index];
+            view.ScrollIntoView(item);Shell.UpdateLayout();
+            await WaitUntil(()=>view.ContainerFromIndex(index) is FrameworkElement,TimeSpan.FromSeconds(5));
+            var control=(FrameworkElement)view.ContainerFromIndex(index);
+            await ActivateDirectoryAt(view,Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(control,0),item);
+            await Settle();
+        }
+        SelectDirectory(0);
         await Task.Delay(120);
         Check(selected is null&&FileTitle.Text=="Album"&&root==current&&SelectedOrdinals(ActiveBrowser).Count==0,"单击目录不应打开或指向文件");
         ChooseBrowserView(DetailsMode,new());await Settle();
@@ -52,14 +75,14 @@ public sealed partial class MainWindow
         await WaitUntil(()=>selected?.Ordinal==0&&!previewLoading,TimeSpan.FromSeconds(8));
         Check(selected?.Name=="01.png"&&SelectedOrdinals(ActiveBrowser).Single().Start==0&&fitBitmap is not null,"文件选择序号偏移");
         ActiveBrowser.SelectedIndex=0;
-        await OpenDirectoryCard((DirectoryCard)ActiveBrowser.Items[0]);await Settle();
+        await ActivateDirectory(0);
         Check(root==Path.Combine(current,"Album")&&FolderCount(ActiveBrowser)==1&&resultHandle?.Count==1,"没有进入指定目录");
         await NavigateHistory(false);await Settle();
         Check(root==current&&SelectedDirectory(ActiveBrowser)?.Name=="Album","后退未恢复原目录选中位置");
-        await OpenDirectoryCard((DirectoryCard)ActiveBrowser.Items[0]);await Settle();
+        await ActivateDirectory(0);
         await NavigateParent();await Settle();
         Check(root==current&&SelectedDirectory(ActiveBrowser)?.Name=="Album","上一级未恢复选中目录");
-        ActiveBrowser.SelectedIndex=1;await OpenDirectoryCard((DirectoryCard)ActiveBrowser.Items[1]);await Settle();
+        ChooseBrowserView(ThumbnailMode,new());await Settle();SelectDirectory(1);await ActivateDirectory(1);
         Check(root==Path.Combine(current,"Empty")&&ActiveBrowser.Items.Count==0,"空目录未进入");
         await NavigateHistory(false);await Settle();
         ChooseBrowserView(ThumbnailMode,new());
@@ -69,6 +92,10 @@ public sealed partial class MainWindow
         Check(ActiveBrowser.Items.Count==2&&FolderCount(ActiveBrowser)==0,"一层不应显示目录");
         await SwitchDirectoryMode(true);await Settle();await SetCrossDirectory(false);
         Check(ActiveBrowser.Items.Count==4&&browseDepth==1&&!directoryMode.CrossFolders,"未保留穿透偏好");
+        await SelectBrowserOrdinal(results!,1,lifetime.Token);
+        await Task.Run(()=>Directory.CreateDirectory(Path.Combine(current,"New")));
+        reconcilePending=true;await Reconcile(true);await Settle();
+        Check(FolderCount(ActiveBrowser)==3&&selected?.Name=="03.png"&&ActiveBrowser.SelectedIndex==4&&SelectedOrdinals(ActiveBrowser).Single().Start==1,"更新目录后原有选择错位");
         await SwitchDirectoryMode(false);await Settle();
         Check(ActiveBrowser.Items.Count==2&&browseDepth==1&&resultHandle?.Count==2,"返回穿透层数错误");
         report["ordinaryMode"]=true;

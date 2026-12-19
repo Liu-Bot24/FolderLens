@@ -207,7 +207,7 @@ public sealed partial class MainWindow
     private async void ExitFullScreen(object sender,RoutedEventArgs e)=>await RunViewerAction(ViewerAction.ReturnBrowser);
     private async Task LeaveFullScreen(bool toBrowser=true)
     {
-        ++viewerModeRevision;ResetViewerGesture();slideShow=false;slideTimer?.Stop();fullScreen=false;SetFullScreenChrome(false);
+        directoryStep?.Cancel();++viewerModeRevision;ResetViewerGesture();slideShow=false;slideTimer?.Stop();fullScreen=false;SetFullScreenChrome(false);
         AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.Default);SetContentInTitleBar(true);
         if(wasMaximized)
         {

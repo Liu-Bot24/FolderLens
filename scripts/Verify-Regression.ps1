@@ -11,7 +11,7 @@ if(Test-Path -LiteralPath $EvidenceRoot){throw 'Use a new evidence directory for
 $exe=Join-Path $AppRoot 'FolderLens.App.exe'
 if(-not(Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Application entry is missing.'}
 $cases=@(
- 'scan-audit-r2','scan-audit-r3','scan-audit-r4-empty','scan-audit-r4-results','scan-audit-r4-busy',
+ 'directory-mode','fullscreen-folders','scan-audit-r2','scan-audit-r3','scan-audit-r4-empty','scan-audit-r4-results','scan-audit-r4-busy',
  'thumbnail-priority','menu-availability','browser-status','collections','quick-collections','pro-feedback','startup-profile','capacity-ui','format-choices','filter-panel','navigation-roots','tree-current-folder','wheel-distance','prefetch-adoption','prefetch-turnaround','prepared-cache',
  'raw-pairs','content-kinds','quick-preview','explicit-file-open','functional-pixels','functional-jpeg','functional-pixel-boundaries',
  'fit-lock','press-gesture','filmstrip','viewer-information','selection-appearance','directory-filter','collection-markdown','collection-pending-close',
@@ -24,7 +24,7 @@ $null=Invoke-LoggedProcess (Join-Path $AppRoot 'native\ffmpeg\ffmpeg.exe') @('-h
 foreach($case in $cases){
  $directory=Join-Path $EvidenceRoot $case
  $arguments=@('--verify-refresh','--verify-deployed',('--verify-'+$case))
- if($case -in @('video-card','video-lifetime')){$arguments+=@($video)}
+ if($case -in @('video-card','video-lifetime','fullscreen-folders')){$arguments+=@($video)}
  $arguments+=@('--data-dir',$directory)
  $run=Invoke-LoggedProcess $exe $arguments ($directory+'-run') -TimeoutSeconds $TimeoutSeconds -AllowFailure
  $path=Join-Path $directory 'native-refresh.json'

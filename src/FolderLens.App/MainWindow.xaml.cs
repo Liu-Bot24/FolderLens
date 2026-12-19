@@ -263,7 +263,7 @@ public sealed partial class MainWindow : Window
         catch(OperationCanceledException){}
         catch(Exception error){if(version==rootChangeVersion&&!closing)ShowScanError(error);}
     }
-    private async Task OpenRoot(string path,bool forceRefresh=false,bool recordHistory=true,SavedView? previousView=null,bool preserveDirectoryScope=false,SavedView? restoredView=null,Action? onAccepted=null,Func<bool>? canAccept=null,PendingFileOpen? fileOpen=null)
+    private async Task OpenRoot(string path,bool forceRefresh=false,bool recordHistory=true,SavedView? previousView=null,bool preserveDirectoryScope=false,SavedView? restoredView=null,Action? onAccepted=null,Func<bool>? canAccept=null,PendingFileOpen? fileOpen=null,PreparedDirectory? sibling=null)
     {
         if(!ReferenceEquals(pendingFileOpen,fileOpen))CancelPendingFileOpen();
         using var operation=browserWork.Enter();if(operation is null||closing)return;
@@ -273,7 +273,8 @@ public sealed partial class MainWindow : Window
         if(closing||catalog is null||entryRequest!=directoryEntryRequest)return;
         // Validate the draft before retiring work or recording navigation history.
         FilterSpec requestedFilter;
-        if(restoredView is not null){requestedFilter=restoredView.Filter;requestedFilter.Validate();}
+        if(sibling is not null)requestedFilter=sibling.Filter;
+        else if(restoredView is not null){requestedFilter=restoredView.Filter;requestedFilter.Validate();}
         else if(!TryCurrentFilter(out requestedFilter,out var draftError,navigationDraft:true)){ShowError(draftError!);return;}
         long navigation=++directoryNavigationRequest;
         bool OwnsAdmission()=>!closing&&navigation==directoryNavigationRequest&&(canAccept?.Invoke()??true);
@@ -324,7 +325,8 @@ public sealed partial class MainWindow : Window
             // Another scan can exhaust the budget during the identity probe.
             replacingRoot=true;
             await rootChangeGate.WaitAsync(lifetime.Token);acquired=true;if(requested!=rootChangeVersion||!OwnsAdmission())return;
-            await ReturnToBrowser();if(requested!=rootChangeVersion||!OwnsAdmission())return;
+            if(sibling is null)await ReturnToBrowser();
+            if(requested!=rootChangeVersion||!OwnsAdmission())return;
             bool ownedScan=backgroundScans.Any(s=>ReferenceEquals(s.Completion,scanTask));
             await RootTaskRetirement.Wait(ownedScan?null:scanTask,metadataTask,scanStop.Token,lifetime.Token,RecordRetiredRootFailure);scanTask=null;metadataTask=null;
             await StopScansForNavigation();
@@ -337,7 +339,7 @@ public sealed partial class MainWindow : Window
             else
             {
                 if(verifyRootAdmissionBarrier is not null)await verifyRootAdmissionBarrier(scanStop.Token);
-                var opened=await new RootIdentityResolver(catalog,verifyScanWorkerExecutable??ScanWorkerClient.FindExecutable(ScanWorkerDirectory)).Open(path,scanStop.Token);
+                var opened=sibling?.Root??await new RootIdentityResolver(catalog,verifyScanWorkerExecutable??ScanWorkerClient.FindExecutable(ScanWorkerDirectory)).Open(path,scanStop.Token);
                 if(requested!=rootChangeVersion||!OwnsAdmission())return;root=path;rootId=opened.RootId;epoch=opened.Epoch;activeBackgroundScan=null;
             }
             accepted=true;
@@ -356,6 +358,13 @@ public sealed partial class MainWindow : Window
             UpdateBrowseDepthLabel();
             if(!collectionScope&&advanced is not null)advanced=advanced with{CollectionId=null};
             RootPath.Text=collectionScope?"收藏夹："+CollectionLabel(activeCollectionId!):Path.Combine(path,advanced?.DirectoryScope??"");if(!collectionScope)ShowTreeRoot(path);else{ResetTreeWork();activeTreeRoot=null;}SyncCollectionTreeSelection();UpdateNavigationButtons();
+            if(sibling is not null)
+            {
+                var publish=PublishPreparedDirectory(sibling);
+                rootChangeGate.Release();acquired=false;
+                await publish;
+                return;
+            }
             browserScanError=null;browserEmptyError=null;generation++;queryBusy=false;ClearResultSelection();CancelThumbnails();results?.Dispose();results=null;
             firstPageSequence=[];firstPageFilter=null;firstPageRows.Clear();FilesGrid.ItemsSource=null;FilesList.ItemsSource=null;if(viewerStrip is not null)viewerStrip.ItemsSource=null;ResultSummary.Text="正在读取文件夹当前内容…";
             browserRootReady=true;
@@ -395,7 +404,7 @@ public sealed partial class MainWindow : Window
                 return;
             }
             string activeRoot=root,activeId=rootId;long activeEpoch=epoch;scanScheduler.Prefer(activeId);
-            RootChangeMonitor CreateScanMonitor()=>new(activeRoot,()=>DispatcherQueue.TryEnqueue(()=>{if(activeId!=rootId||activeEpoch!=epoch||replacingRoot||closing)return;reconcilePending=true;_=Reconcile();}),catalog,activeId,activeEpoch,[dataDirectory]);
+            RootChangeMonitor CreateScanMonitor()=>MonitorOpenedDirectory(activeRoot,activeId,activeEpoch);
             // Entering a viewer freezes its sequence. For an Explorer image,
             // publish all siblings together, not the first scan packet.
             var siblings=fileOpen is {ShowImageViewer:true}?new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously):null;
@@ -573,9 +582,9 @@ public sealed partial class MainWindow : Window
         browserEmptyError=null;UpdateViewerInformation();
         try
         {
-            bool foldersChanged=await PrepareDirectoryRows(unscopedFilter,queryToken);
+            await PrepareDirectoryRows(unscopedFilter,queryToken);
             if(!IsCurrent()||closing)return;
-            string? retired=foldersChanged?RetireBrowserResults():RetireMismatchedResults(filter);UpdateBrowserEmptyState();
+            string? retired=RetireMismatchedResults(filter);UpdateBrowserEmptyState();
             if(retired is not null)await catalog.ReleaseSnapshot(retired);
             if(!IsCurrent()||closing)return;
             if(!scanPreview){metadataDemandStop.Cancel();metadataDemandStop.Dispose();metadataDemandStop=new();_=StartMetadataRefresh();}if(!scanPreview)PreferScanDirectory(rootId,filter.DirectoryScope);attempt=attempt with{FilterHash=QueryFilterHash(filter)};ShowActiveFilters(filter);if(!scanPreview)ResultSummary.Text="正在更新浏览结果…";string? previousPath=BrowserPath(selected);long restoreSelectionRequest=browserSelectionRequest;
@@ -640,6 +649,9 @@ public sealed partial class MainWindow : Window
                 if(!OwnsPublicationSelection(capturedSelection)){automaticQueryPending=true;return;}
             }
             var nextResults=new VirtualResults(catalog,handle,DispatcherQueue);nextResults.SetPresentation(GridCardWidth,gridShowPaths);
+            bool replaceFolders=directoryPages!=((activeList.ItemsSource as DirectoryBrowserItems)?.Folders)
+                &&(directoryPages?.Count>0||FolderCount(activeList)>0);
+            string? selectedDirectory=replaceFolders?SelectedDirectory(activeList)?.FullPath:null;
             bool adopted=false,selectionRestored=false;
             activeList=ActiveBrowser;
             long publicationInteraction=browserInteractionVersion;
@@ -678,7 +690,8 @@ public sealed partial class MainWindow : Window
                     Stage("cancel");
                     long notificationAllocated=publicationStages is null?0:GC.GetAllocatedBytesForCurrentThread();
                     int notificationGc0=publicationStages is null?0:GC.CollectionCount(0),notificationGc1=publicationStages is null?0:GC.CollectionCount(1),notificationGc2=publicationStages is null?0:GC.CollectionCount(2);
-                    UpdateBrowserResults(nextResults,groups,stableChanges,publicationStages);
+                    if(replaceFolders)BindBrowserResults(nextResults,groups);
+                    else UpdateBrowserResults(nextResults,groups,stableChanges,publicationStages);
                     RestorePublicationViewport(activeList,publicationOffset,RebindPublicationAnchor(publicationAnchor,nextResults,matching));
                     Stage("notifications");
                     if(publicationStages is not null)
@@ -755,9 +768,7 @@ public sealed partial class MainWindow : Window
             if(!IsCurrent()||closing||!ReferenceEquals(results,nextResults)||!ReferenceEquals(resultHandle,handle))return;
             UpdateViewerInformation();
             UpdateDirectoryScopeBanner(unscopedFilter);
-            ResultSummary.Text=UserMessages.Results(handle.Count,handle.Pending,handle.Unresolvable,handle.IsPendingView)+(handle.Count==0?(scanTask is {IsCompleted:false}?" · 正在查找更多文件":" · 当前没有可显示的文件"):"");
-            if(directoryPages is {Count:>0} pages)
-                ResultSummary.Text=$"已显示 {pages.Count:N0} 个目录，{handle.Count:N0} 个文件"+(handle.Pending>0?$" · {handle.Pending:N0} 项待判定":"");
+            UpdateDirectorySummary(handle);
             if(verifySelectionRestoreBarrier is not null)await verifySelectionRestoreBarrier();
             if(mappedSelection is not null&&IsCurrent()&&!closing&&ReferenceEquals(results,nextResults)
                 &&restoreSelectionRequest==browserSelectionRequest&&publicationInteraction==browserInteractionVersion)
@@ -779,6 +790,8 @@ public sealed partial class MainWindow : Window
                     else{ActiveBrowser.SelectedItem=null;ClearResultSelection();}
                 }
             }
+            if(selectedDirectory is not null&&selected is null&&publicationInteraction==browserInteractionVersion&&IsCurrent()&&!closing)
+                await RestoreDirectoryCard(selectedDirectory,false);
             if(IsCurrent()&&!closing){RestoreBrowserStart(ActiveBrowser);await TryRestoreBrowserView();await TryConsumeFileOpen();QueueThumbnailViewport();}
         }
         catch(OperationCanceledException ex){await RecordQueryFailure(ex,queryPhase,attempt,candidateLease);}
@@ -1590,7 +1603,8 @@ public sealed partial class MainWindow : Window
     }
     private void RecordWebView(string message){if(!DevelopmentDiagnostics.Enabled)return;if(webviewEvents.Count>=128)webviewEvents.RemoveAt(0);webviewEvents.Add(message);}
     private void Navigate(int delta){AcceptBrowserInteraction(changesViewport:true);int count=results?.Count??firstPageSequence.Length;if(count==0)return;int index=selected is null?(delta<0?count-1:0):Math.Clamp((int)selected.Ordinal+delta,0,count-1);var row=results is not null?(FileRow)results[index]!:firstPageSequence[index];RevealBrowserRow(row);ActiveBrowser.SelectedItem=row;if(!immersive)ActiveBrowser.ScrollIntoView(row);if(viewerTop?.Visibility==Visibility.Visible&&viewerStrip is not null){viewerStrip.SelectedIndex=index;viewerStrip.ScrollIntoView(row);}}
-    private void Previous(object sender,RoutedEventArgs e)=>Navigate(-1);private void Next(object sender,RoutedEventArgs e)=>Navigate(1);
+    private async void Previous(object sender,RoutedEventArgs e)=>await RunViewerAction(ViewerAction.Previous);
+    private async void Next(object sender,RoutedEventArgs e)=>await RunViewerAction(ViewerAction.Next);
     private void CopyPath(object sender,RoutedEventArgs e){if(selected is null)return;try{writePreviewClipboard(SourcePath(selected));}catch(Exception error){ShowError(error);}}
     private async void Reveal(object sender,RoutedEventArgs e)
     {
@@ -1625,11 +1639,8 @@ public sealed partial class MainWindow : Window
     {
         if(sender is ListViewBase view&&SelectedDirectory(view) is {} directory)
         {
-            var source=e.OriginalSource as DependencyObject;
-            while(source is not null&&source!=view&&source is not Microsoft.UI.Xaml.Controls.Primitives.SelectorItem)
-                source=Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(source);
-            if(source is Microsoft.UI.Xaml.Controls.Primitives.SelectorItem container&&ReferenceEquals(view.ItemFromContainer(container),directory))
-            {e.Handled=true;await OpenDirectoryCard(directory);}
+            e.Handled=true;
+            await ActivateDirectoryAt(view,e.OriginalSource as DependencyObject,directory);
             return;
         }
         if(selected is null)return;if(selected.Kind=="image")await EnterFullScreen();else if(selected.Kind is "text" or "markdown")await SetImmersive(true);else if(selected.Kind=="audio")PlayAudio(sender,new());else if(selected.Kind=="video"&&internalVideoByDefault){await SetImmersive(true);await PlayVideoCore();}else ExternalOpen(sender,new RoutedEventArgs());}
