@@ -249,6 +249,65 @@ public sealed class WorkerTests
             var reply=await worker.Request(Path.Combine(directory,sample+".png"),"fit",context,new(1,1),CancellationToken.None);
             Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(directory,sample+"-fit.png")),await File.ReadAllBytesAsync(reply.AssetPath!));await worker.ReleaseAsset(reply);
         }
+        await VerifyCameraThumbnail(worker,directory,context);
+    }
+    private static async Task VerifyCameraThumbnail(WorkerClient worker,string directory,RequestContext context)
+    {
+        // The existing orientation fixtures share the same four encoded corner colours.
+        string Photo(int turn,bool icc=false)=>Path.Combine(directory,$"large-{turn}-{icc}.jpg");
+        var preview=await worker.Request(Photo(1),"thumbnail",context,new(600,600,CompactThumbnail:true),default);
+        byte[] embedded=await File.ReadAllBytesAsync(preview.AssetPath!);
+        await worker.ReleaseAsset(preview);
+        async Task Check(int turn,bool profile,byte[] small,int edge,bool expected,bool little=false,Action<byte[]>? damage=null)
+        {
+            string path=Path.Combine(directory,$"camera-{Guid.NewGuid():N}.jpg");
+            var bytes=WithMpf(File.ReadAllBytes(Photo(turn,profile)),small,little);
+            damage?.Invoke(bytes);
+            await File.WriteAllBytesAsync(path,bytes);
+            var thumb=await worker.Request(path,"thumbnail",context,new(edge,edge),default);
+            var meta=thumb.Message.Metadata!.Value;
+            Assert.Equal(expected,meta.TryGetProperty("cameraThumbnail",out var used)&&used.GetBoolean());
+            Assert.Equal(turn>=5?1600:2400,meta.GetProperty("width").GetInt32());
+            Assert.Equal(turn>=5?2400:1600,meta.GetProperty("height").GetInt32());
+            var fit=await worker.RequestPixels(path,"fit",context,new(edge,edge),default);
+            Assert.False(fit.Message.Metadata!.Value.GetProperty("cameraThumbnail").GetBoolean());
+            var decoded=await worker.RequestPixels(thumb.AssetPath!,"fit",context,new(edge,edge),default);
+            Assert.Equal(fit.Message.Pixels,decoded.Message.Pixels);
+            var (a,b)=(fit.TakePixels(),decoded.TakePixels());
+            var frame=fit.Message.Pixels!;
+            foreach(int y in new[]{10,frame.Height-11})foreach(int x in new[]{10,frame.Width-11})
+                for(int c=0;c<3;c++)
+                {
+                    int i=y*frame.Stride+x*4+c;
+                    Assert.InRange(Math.Abs(a[i]-b[i]),0,6);
+                }
+            await worker.ReleaseAsset(thumb);
+            Assert.Equal(bytes,await File.ReadAllBytesAsync(path));
+        }
+        for(int turn=1;turn<=8;turn++)await Check(turn,false,embedded,120,true,turn%2==0);
+        await Check(1,false,embedded,384,false); // not large enough
+        await Check(1,true,embedded,120,false); // mismatched ICC
+        await Check(1,false,[255,216,1,2,255,217],120,false);
+        await Check(1,false,embedded[..^20],120,false);
+        foreach(int offset in new[]{14,48,52,80,84})
+            await Check(1,false,embedded,120,false,damage:b=>b.AsSpan(offset,4).Fill(0xff));
+    }
+    private static byte[] WithMpf(byte[] jpeg,byte[] preview,bool little)
+    {
+        using var stream=new MemoryStream();
+        using var w=new BinaryWriter(stream);
+        void Short(ushort n)=>w.Write(little?n:System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(n));
+        void Long(uint n)=>w.Write(little?n:System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(n));
+        w.Write(new byte[]{255,216,255,226,0,88});w.Write("MPF\0"u8);
+        w.Write(little?"II"u8:"MM"u8);Short(42);Long(8);Short(3);
+        Short(0xb000);Short(7);Long(4);w.Write("0100"u8);
+        Short(0xb001);Short(4);Long(1);Long(2);
+        Short(0xb002);Short(7);Long(32);Long(50);Long(0);
+        Long(0x20030000);Long((uint)jpeg.Length+90);Long(0);Long(0);
+        Long(0x010002);Long((uint)preview.Length);Long(1048576-10);Long(0);
+        w.Write(jpeg.AsSpan(2));
+        stream.Position=1048576;w.Write(preview);
+        return stream.ToArray();
     }
     [Fact]public async Task ActualMultiVariantFramesAndRequestedTiffPageArePreserved()
     {

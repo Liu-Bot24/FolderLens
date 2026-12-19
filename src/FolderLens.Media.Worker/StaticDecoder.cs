@@ -22,6 +22,9 @@ internal sealed class StaticDecoder : IDisposable
     private int rawFlip;
     private int rawEncodedWidth,rawEncodedHeight;
     private int? encodedWidth,encodedHeight,sourceDepth;
+    private readonly int jpegOrientation;
+    private readonly byte[]? jpegProfile;
+    public bool UsedCameraThumbnail {get;private set;}
     private bool? sourceHasAlpha;
     private int pageIndex;
     public string Provider {get;private set;}="NetVips 3.2.0";
@@ -83,6 +86,11 @@ internal sealed class StaticDecoder : IDisposable
             }
             if(checked((long)Width*Height)>300_000_000)throw new InvalidDataException("Image pixel budget exceeded.");
             encodedWidth??=Width;encodedHeight??=Height;
+            if(Format=="jpeg" && image.Bands==3 && image.Interpretation==Enums.Interpretation.Srgb)
+            {
+                jpegOrientation=image.GetTypeOf("orientation")==0?1:(int)image.Get("orientation");
+                jpegProfile=CameraThumbnail.Profile(image);
+            }
             var display=PrepareDisplay(image);image.Dispose();image=display;
             CheckVersion();
         }
@@ -162,6 +170,7 @@ internal sealed class StaticDecoder : IDisposable
     {
         if(targetWidth is <1 or >16384 || targetHeight is <1 or >16384 || tileX<0 || tileY<0)throw new ArgumentOutOfRangeException(nameof(targetWidth));
         if(outputTarget is null)destination=ImageOutput.NativeDestination(destination);
+        UsedCameraThumbnail=false;
         CheckVersion();
         if(IsRaw && embedded)
         {
@@ -190,6 +199,19 @@ internal sealed class StaticDecoder : IDisposable
         }
         else if(Format=="jpeg")
         {
+            if(thumbnail && targetWidth==targetHeight && jpegOrientation!=0)
+            {
+                using var preview=CameraThumbnail.TryRead(source,encodedWidth!.Value,encodedHeight!.Value,
+                                                          jpegOrientation,jpegProfile,targetWidth);
+                if(preview is not null)
+                {
+                    if(outputTarget is not null)outputTarget.Write(preview);
+                    else preview.WriteToFile(destination);
+                    CheckVersion();
+                    UsedCameraThumbnail=true;
+                    return(Width,Height,"thumbnail");
+                }
+            }
             // Load and resize together so libvips can use JPEG shrink-on-load.
             // Keep a separate stream: the full-resolution decoder may be used later.
             using var input=SourceReadStream.Open(path,RecordSourceFailure,4096);
