@@ -57,36 +57,56 @@ public sealed class FileRow : ObservableObject
     private bool audioOnly;
     public bool IsAudioOnly {get=>audioOnly;private set{if(SetProperty(ref audioOnly,value)){OnPropertyChanged(nameof(AudioOnlyVisibility));OnPropertyChanged(nameof(FileIconVisibility));}}}
     public Visibility AudioOnlyVisibility=>IsAudioOnly&&Thumbnail is null&&ThumbnailError.Length==0?Visibility.Visible:Visibility.Collapsed;
-    private string thumbnailError="";
-    public string ThumbnailError {get=>thumbnailError;private set{if(SetProperty(ref thumbnailError,value)){OnPropertyChanged(nameof(AudioOnlyVisibility));OnPropertyChanged(nameof(TextExcerptVisibility));OnPropertyChanged(nameof(ThumbnailErrorVisibility));OnPropertyChanged(nameof(FileIconVisibility));OnPropertyChanged(nameof(VideoBadgeVisibility));}}}
+    // The common row never needs a failure message, reason or retry timer.
+    private sealed class ThumbnailFailure
+    {
+        public ThumbnailRecovery? Recovery;
+        public string Reason="",Message="";
+    }
+    private ThumbnailFailure? failure;
+    public string ThumbnailError
+    {
+        get=>failure?.Message??"";
+        private set
+        {
+            if(failure is null&&value.Length==0)return;
+            var state=failure??=new();
+            if(!SetProperty(ref state.Message,value))return;
+            OnPropertyChanged(nameof(AudioOnlyVisibility));OnPropertyChanged(nameof(TextExcerptVisibility));
+            OnPropertyChanged(nameof(ThumbnailErrorVisibility));OnPropertyChanged(nameof(FileIconVisibility));OnPropertyChanged(nameof(VideoBadgeVisibility));
+        }
+    }
     public string ThumbnailErrorLabel=>ThumbnailRetryPending?"等待重试…":Kind=="video"?"视频封面不可用":"缩略图不可用";
     public Visibility ThumbnailErrorVisibility=>ThumbnailError.Length==0?Visibility.Collapsed:Visibility.Visible;
-    private ThumbnailRecovery? thumbnailRecovery;
-    private string thumbnailFailureReason="";
-    internal bool ThumbnailRetryPending=>thumbnailRecovery?.Pending==true;
+    internal bool ThumbnailRetryPending=>failure?.Recovery?.Pending==true;
     public void FailThumbnail(Exception error)=>FailThumbnail(error,false,TimeSpan.Zero);
     internal void FailThumbnail(Exception error,bool retryable,TimeSpan now)
     {
-        thumbnailFailureReason=UserMessages.Error(error);
-        if(!retryable)thumbnailRecovery=null;
-        bool retry=retryable&&(thumbnailRecovery??=new(now)).Failed(now);
-        ThumbnailError=thumbnailFailureReason+(retry?" 每 5 秒自动重试，最长 3 分钟。":retryable?" 自动重试已停止。可按 F5 重试，或打开文件查看详情。":" 按 F5 刷新后重试，或打开文件查看详情。");
+        var state=failure??=new();
+        state.Reason=UserMessages.Error(error);
+        if(!retryable)state.Recovery=null;
+        bool retry=retryable&&(state.Recovery??=new(now)).Failed(now);
+        ThumbnailError=state.Reason+(retry?" 每 5 秒自动重试，最长 3 分钟。":retryable?" 自动重试已停止。可按 F5 重试，或打开文件查看详情。":" 按 F5 刷新后重试，或打开文件查看详情。");
         SetThumbnailState(retry?ThumbnailLoadState.RetryWaiting:ThumbnailLoadState.Complete);
         OnPropertyChanged(nameof(ThumbnailErrorLabel));
         OnPropertyChanged(nameof(ThumbnailStatusVisibility));
     }
     internal bool BeginThumbnailRetry(TimeSpan now)
     {
-        if(thumbnailRecovery is not {} recovery||!recovery.Pending)return false;
+        if(failure?.Recovery is not {} recovery||!recovery.Pending)return false;
         if(recovery.Expired(now))
         {
-            recovery.Failed(now);ThumbnailError=thumbnailFailureReason+" 自动重试已停止。可按 F5 重试，或打开文件查看详情。";
+            recovery.Failed(now);ThumbnailError=failure.Reason+" 自动重试已停止。可按 F5 重试，或打开文件查看详情。";
             SetThumbnailState(ThumbnailLoadState.Complete);OnPropertyChanged(nameof(ThumbnailErrorLabel));return false;
         }
         if(!recovery.TryBegin(now))return false;
         ThumbnailError="";SetThumbnailState(ThumbnailLoadState.None);OnPropertyChanged(nameof(ThumbnailErrorLabel));return true;
     }
-    internal void CompleteThumbnailRecovery(){thumbnailRecovery=null;thumbnailFailureReason="";ThumbnailError="";OnPropertyChanged(nameof(ThumbnailErrorLabel));}
+    internal void CompleteThumbnailRecovery()
+    {
+        if(failure is null)return;
+        failure.Recovery=null;ThumbnailError="";failure=null;OnPropertyChanged(nameof(ThumbnailErrorLabel));
+    }
     private string resolution="未知",allocation="未知",modified="",duration="",format="";
     public string Resolution {get=>resolution;private set=>SetProperty(ref resolution,value);}
     public string AllocatedText {get=>allocation;private set=>SetProperty(ref allocation,value);}
@@ -96,7 +116,9 @@ public sealed class FileRow : ObservableObject
     public string VideoDescription=>"视频 · "+VideoDurationText;
     public Visibility VideoBadgeVisibility=>Kind=="video"&&ThumbnailError.Length==0?Visibility.Visible:Visibility.Collapsed;
     public string FormatText {get=>format;private set=>SetProperty(ref format,value);}
-    public long? ModifiedUtcTicks {get;private set;}
+    private long modifiedTicks;
+    private bool modifiedKnown;
+    public long? ModifiedUtcTicks=>modifiedKnown?modifiedTicks:null;
     public string SourceSignature {get;private set;}="";
     public string? HydrationState {get;private set;}
     private string kind="other";
@@ -112,9 +134,10 @@ public sealed class FileRow : ObservableObject
     public string RelativePath {get=>path;private set=>SetProperty(ref path,value);}
     public string NavigationPath=>Item?.SourceRootPath is {} source?System.IO.Path.Combine(source,RelativePath):RelativePath;
     private bool collectionView;
-    private string entryState="present";
+    private enum Presence:byte { Present,Missing,Excluded }
+    private Presence presence;
     public string DisplayPath=>collectionView?NavigationPath:RelativePath;
-    public string DisplayName=>Name+(entryState=="missing"?"（未找到）":entryState=="excluded"?"（未读取）":"");
+    public string DisplayName=>presence switch{Presence.Missing=>Name+"（未找到）",Presence.Excluded=>Name+"（未读取）",_=>Name};
     public void SetCollectionView(bool value){collectionView=value;OnPropertyChanged(nameof(DisplayPath));}
     public string Detail {get=>detail;private set=>SetProperty(ref detail,value);}
     public string CardInfo {get=>cardInfo;private set=>SetProperty(ref cardInfo,value);}
@@ -131,7 +154,7 @@ public sealed class FileRow : ObservableObject
             throw new InvalidOperationException("文件列表已变化，请刷新后重试。");
         Item=item;Ordinal=item.Ordinal;OnPropertyChanged(nameof(QuickCollectEnabled));
     }
-    public void Fill(SnapshotItem item){bool replaced=Item is null||Item.EntryId!=item.EntryId||Item.Version!=item.Version;Item=item;if(replaced){DemandedPropertiesLoaded=false;DemandedPropertiesFailed=false;SetTextExcerpt("",0,false);IsAudioOnly=false;DurationText="";SetCollected(false);}OnPropertyChanged(nameof(QuickCollectEnabled));Name=System.IO.Path.GetFileName(item.RelativePath);RelativePath=item.RelativePath;Kind=item.Kind;OnPropertyChanged(nameof(DisplayName));OnPropertyChanged(nameof(DisplayPath));OnPropertyChanged(nameof(NavigationPath));FormatText=System.IO.Path.GetExtension(Name).TrimStart('.').ToUpperInvariant();CardInfo=FormatText;Detail=$"{CardInfo} · {SizeText}";OnPropertyChanged(nameof(SizeText));OnPropertyChanged(nameof(FileIconVisibility));OnPropertyChanged(nameof(FileTypeLabel));OnPropertyChanged(nameof(FileTypeBadge));}
+    public void Fill(SnapshotItem item){bool replaced=Item is null||Item.EntryId!=item.EntryId||Item.Version!=item.Version;Item=item;if(replaced){modifiedKnown=false;presence=Presence.Present;SourceSignature="";HydrationState=null;CompleteThumbnailRecovery();DemandedPropertiesLoaded=false;DemandedPropertiesFailed=false;SetTextExcerpt("",0,false);IsAudioOnly=false;DurationText="";SetCollected(false);}OnPropertyChanged(nameof(QuickCollectEnabled));Name=System.IO.Path.GetFileName(item.RelativePath);RelativePath=item.RelativePath;Kind=item.Kind;OnPropertyChanged(nameof(DisplayName));OnPropertyChanged(nameof(DisplayPath));OnPropertyChanged(nameof(NavigationPath));FormatText=System.IO.Path.GetExtension(Name).TrimStart('.').ToUpperInvariant();CardInfo=FormatText;Detail=$"{CardInfo} · {SizeText}";OnPropertyChanged(nameof(SizeText));OnPropertyChanged(nameof(FileIconVisibility));OnPropertyChanged(nameof(FileTypeLabel));OnPropertyChanged(nameof(FileTypeBadge));}
     public void Fail(Exception error){Name="加载失败";CardInfo="请刷新后重试";Detail=UserMessages.Error(error);}
     public void DescribeImage(int width,int height,string format){CardInfo=$"{width:N0} × {height:N0}  {format.ToUpperInvariant()}";Detail=$"{CardInfo} · {SizeText}";}
     public void UpdateProperties(FileProperties file,bool updateCollection=true)
@@ -140,8 +163,8 @@ public sealed class FileRow : ObservableObject
         SourceSignature=file.SourceSignature;
         IsAudioOnly=file.Kind=="audio"&&file.FieldStates.TryGetValue("media",out var mediaState)&&mediaState.State=="ready";
         if(updateCollection)SetCollected(file.IsCollected);OnPropertyChanged(nameof(QuickCollectEnabled));
-        Name=file.Name;RelativePath=file.RelativePath;Kind=file.Kind;ModifiedUtcTicks=file.ModifiedUtcTicks;HydrationState=file.HydrationState;
-        entryState=file.EntryState;OnPropertyChanged(nameof(DisplayName));OnPropertyChanged(nameof(DisplayPath));OnPropertyChanged(nameof(NavigationPath));
+        Name=file.Name;RelativePath=file.RelativePath;Kind=file.Kind;modifiedTicks=file.ModifiedUtcTicks;modifiedKnown=true;HydrationState=file.HydrationState;
+        presence=file.EntryState switch{"missing"=>Presence.Missing,"excluded"=>Presence.Excluded,_=>Presence.Present};OnPropertyChanged(nameof(DisplayName));OnPropertyChanged(nameof(DisplayPath));OnPropertyChanged(nameof(NavigationPath));
         Resolution=file.Width is {} w&&file.Height is {} h?$"{w:N0} × {h:N0}":"未知";AllocatedText=file.AllocatedBytes is {} bytes?FormatBytes(bytes):"未知";
         ModifiedText=new DateTime(file.ModifiedUtcTicks,DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
         DurationText=file.DurationMs is {} ms?$"{ms/3600000}:{ms/60000%60:D2}:{ms/1000%60:D2}":"";FormatText=(file.Format??System.IO.Path.GetExtension(file.Name).TrimStart('.')).ToUpperInvariant();
