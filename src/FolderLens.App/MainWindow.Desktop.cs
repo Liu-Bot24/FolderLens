@@ -205,6 +205,7 @@ public sealed partial class MainWindow
         if(!controlsReady||FilesGrid.ActualWidth<=10)return;
         double width=GridCardWidth;
         if(FilesGrid.ItemsPanelRoot is ItemsWrapGrid panel)panel.ItemWidth=width+4;
+        directoryPages?.Present(width,gridShowPaths);
         results?.SetPresentation(width,gridShowPaths);
         if(FilesGrid.ItemsSource is FileRow[] initial)
             foreach(var row in initial)row.SetPresentation(width,gridShowPaths);
@@ -241,7 +242,10 @@ public sealed partial class MainWindow
         if(!CanNavigateParent||version!=rootChangeVersion||collection!=activeCollectionId)return;
         if(collection is not null){ManageCollections(this,new());return;}
         if(parent is null||parent!=BrowserParentDirectory)return;
+        string previous=BrowsedDirectory;
         RootPath.Text=parent;await OpenRoot(parent);
+        if(OrdinaryDirectory&&BrowsedDirectory==parent&&selected is null&&ActiveBrowser.SelectedIndex<0)
+            await RestoreDirectoryCard(previous,true);
     }
     private void StartPaneResize(object sender,PointerRoutedEventArgs e){resizingPane=true;PaneDivider.CapturePointer(e.Pointer);}
     private void ResizePane(object sender,PointerRoutedEventArgs e){if(resizingPane&&!immersive)PreviewColumn.Width=new GridLength(Math.Clamp(e.GetCurrentPoint(BodyGrid).Position.X,220,Math.Max(220,Math.Min(650,BodyGrid.ActualWidth*.5))));}

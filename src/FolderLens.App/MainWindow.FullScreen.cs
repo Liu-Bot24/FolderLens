@@ -189,7 +189,8 @@ public sealed partial class MainWindow
     private async Task EnterFullScreen()
     {
         if(fullScreen)return;long revision=++viewerModeRevision;
-        if(selected is null&&results?.Count>0){if(DetailsMode.IsChecked==true)FilesList.SelectedIndex=0;else FilesGrid.SelectedIndex=0;}
+        if(SelectedDirectory(ActiveBrowser) is not null)return;
+        if(selected is null&&results?.Count>0)ActiveBrowser.SelectedIndex=FolderCount(ActiveBrowser);
         if(selected is null)return;
         wasMaximized=AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p&&p.State==Microsoft.UI.Windowing.OverlappedPresenterState.Maximized;
         fullScreen=true;var entering=SetImmersive(true);SetFullScreenChrome(true);SetContentInTitleBar(false);AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen);FocusIfForeground(ImageCanvas,FocusState.Programmatic);

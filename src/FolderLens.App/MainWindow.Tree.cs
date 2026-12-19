@@ -193,6 +193,7 @@ public sealed partial class MainWindow
     private async Task LoadTreeListing(TreeViewNode node,FolderNode folder,long revision,bool indexed,CancellationToken cancellation)
     {
         using var operation=browserWork.Enter();if(operation is null||closing)return;
+        if(OrdinaryDirectory)indexed=false;
         long request=treeListingRequests.GetValueOrDefault(node)+1;treeListingRequests[node]=request;
         bool Stale()=>closing||revision!=rootChangeVersion||cancellation.IsCancellationRequested||treeListingRequests.GetValueOrDefault(node)!=request;
         await treeListingSlots.WaitAsync(cancellation);DirectoryListing? candidate=null;List<string> paths;

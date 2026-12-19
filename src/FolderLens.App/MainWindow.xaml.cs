@@ -128,6 +128,7 @@ public sealed partial class MainWindow : Window
             await RestoreAppearance();
             await RefreshCollectionsTree();
             await RestoreDesktop();
+            await RestoreDirectoryMode();
             StartupStage("desktopAndCollections");
             string worker=Path.Combine(AppContext.BaseDirectory,"workers","FolderLens.Media.Worker.exe");
             if(!deployedVerification&&!File.Exists(worker))
@@ -342,6 +343,7 @@ public sealed partial class MainWindow : Window
             accepted=true;
             if(restoredView is not null)
             {
+                if(!collectionScope&&restoredView.Ordinary is {} mode)directoryMode=directoryMode with{Ordinary=mode};
                 ApplySavedFilter(restoredView.Filter);DetailsMode.IsChecked=restoredView.Details;UpdatePathPresentationControl();
             }
             monitor?.Dispose();monitor=null;
@@ -351,6 +353,7 @@ public sealed partial class MainWindow : Window
             if(!preserveDirectoryScope&&acceptedView?.Root!=path&&advanced is not null)advanced=advanced with{DirectoryScope="",ScopeDirectFiles=false};
             DirectoryScopePanel.Visibility=Visibility.Collapsed;
             activeCollectionId=collectionScope?path[11..]:null;GroupingButton.IsEnabled=BrowseDepthButton.IsEnabled=!collectionScope;RootPath.IsReadOnly=collectionScope;
+            UpdateBrowseDepthLabel();
             if(!collectionScope&&advanced is not null)advanced=advanced with{CollectionId=null};
             RootPath.Text=collectionScope?"收藏夹："+CollectionLabel(activeCollectionId!):Path.Combine(path,advanced?.DirectoryScope??"");if(!collectionScope)ShowTreeRoot(path);else{ResetTreeWork();activeTreeRoot=null;}SyncCollectionTreeSelection();UpdateNavigationButtons();
             browserScanError=null;browserEmptyError=null;generation++;queryBusy=false;ClearResultSelection();CancelThumbnails();results?.Dispose();results=null;
@@ -364,6 +367,7 @@ public sealed partial class MainWindow : Window
             if(activeTreeRoot is {} treeRoot)treeRoot.Content=new FolderNode(path,(treeRoot.Content as FolderNode)?.Label??FolderLabel(path),rootId,"",path,Icon:(treeRoot.Content as FolderNode)?.Icon);
             QueueTreeRefresh();
             var oldHandle=resultHandle;resultHandle=null;
+            await ReleaseDirectoryPages();
             if(oldHandle is not null)await catalog.ReleaseSnapshot(oldHandle.Id);
             if(requested!=rootChangeVersion||closing)return;
             prefetchStop.Cancel();ClearPrefetchedImages();prefetchedDetails.Clear();prefetchedDetailBytes=0;CancelThumbnails();selected=null;resultHandle=null;scanPreviewRefresh.Reset();results?.Dispose();FilesGrid.ItemsSource=null;FilesList.ItemsSource=null;if(viewerStrip is not null)viewerStrip.ItemsSource=null;ClearImage();replacingRoot=false;
@@ -409,7 +413,7 @@ public sealed partial class MainWindow : Window
                 }
             });
             Status.Text="正在查找文件…";
-            bool recursive=true;scannedPolicy=acceptedFilter;
+            bool recursive=!OrdinaryDirectory;scannedPolicy=acceptedFilter;
             ExclusionSpec[] exclusions=ScanExclusions(acceptedFilter);
             string? scanWorker=verifyScanWorkerExecutable??ScanWorkerClient.FindExecutable(ScanWorkerDirectory);
             var rootToken=scanStop.Token;
@@ -477,7 +481,7 @@ public sealed partial class MainWindow : Window
     {
         using var operation=browserWork.Enter();if(operation is null)return;
         if(closing||replacingRoot||scanStop.IsCancellationRequested||catalog is null||scanTask is {IsCompleted:false}||!reconcilePending)return;reconcilePending=false;
-        string activeRoot=root,activeId=rootId;long activeEpoch=epoch;scanScheduler.Prefer(activeId);bool recursive=true;var exclusions=ScanExclusions();
+        string activeRoot=root,activeId=rootId;long activeEpoch=epoch;scanScheduler.Prefer(activeId);bool recursive=!OrdinaryDirectory;var exclusions=ScanExclusions();
         var rootToken=scanStop.Token;long rootVersion=rootChangeVersion;
         try
         {
@@ -490,6 +494,7 @@ public sealed partial class MainWindow : Window
             });
             scanTask=task;var report=await task;
             if(rootVersion!=rootChangeVersion||activeId!=rootId||activeEpoch!=epoch||closing||rootToken.IsCancellationRequested)return;
+            if(OrdinaryDirectory)directoryRevision++;
             if(report.BudgetLimited){await RefreshQuery(preserveViewport:true,scanPreview:true);if(rootVersion==rootChangeVersion&&!closing)ShowScanError(new BrowsingBudgetException());return;}
             // A successful query or a dirty-subdirectory scan does not prove that a
             // previous root scan failure recovered. F5 performs the complete scope.
@@ -542,6 +547,8 @@ public sealed partial class MainWindow : Window
             if(!TryCurrentFilter(out filter,out var error)){await RejectBrowserFilter(error!);return;}
             submittedBrowserFilter=filter;
         }
+        var unscopedFilter=filter;
+        filter=directoryMode.Files(filter);
         if(!scanPreview)submittedSearch=Search.Text;
         CancelStaleIncomingPreparation();
         string previousSummary=ResultSummary.Text;bool published=false,failed=false;string? candidateLease=null;string queryPhase="firstPage";
@@ -566,7 +573,9 @@ public sealed partial class MainWindow : Window
         browserEmptyError=null;UpdateViewerInformation();
         try
         {
-            string? retired=RetireMismatchedResults(filter);UpdateBrowserEmptyState();
+            bool foldersChanged=await PrepareDirectoryRows(unscopedFilter,queryToken);
+            if(!IsCurrent()||closing)return;
+            string? retired=foldersChanged?RetireBrowserResults():RetireMismatchedResults(filter);UpdateBrowserEmptyState();
             if(retired is not null)await catalog.ReleaseSnapshot(retired);
             if(!IsCurrent()||closing)return;
             if(!scanPreview){metadataDemandStop.Cancel();metadataDemandStop.Dispose();metadataDemandStop=new();_=StartMetadataRefresh();}if(!scanPreview)PreferScanDirectory(rootId,filter.DirectoryScope);attempt=attempt with{FilterHash=QueryFilterHash(filter)};ShowActiveFilters(filter);if(!scanPreview)ResultSummary.Text="正在更新浏览结果…";string? previousPath=BrowserPath(selected);long restoreSelectionRequest=browserSelectionRequest;
@@ -745,8 +754,10 @@ public sealed partial class MainWindow : Window
             published=true;
             if(!IsCurrent()||closing||!ReferenceEquals(results,nextResults)||!ReferenceEquals(resultHandle,handle))return;
             UpdateViewerInformation();
-            UpdateDirectoryScopeBanner(filter);
+            UpdateDirectoryScopeBanner(unscopedFilter);
             ResultSummary.Text=UserMessages.Results(handle.Count,handle.Pending,handle.Unresolvable,handle.IsPendingView)+(handle.Count==0?(scanTask is {IsCompleted:false}?" · 正在查找更多文件":" · 当前没有可显示的文件"):"");
+            if(directoryPages is {Count:>0} pages)
+                ResultSummary.Text=$"已显示 {pages.Count:N0} 个目录，{handle.Count:N0} 个文件"+(handle.Pending>0?$" · {handle.Pending:N0} 项待判定":"");
             if(verifySelectionRestoreBarrier is not null)await verifySelectionRestoreBarrier();
             if(mappedSelection is not null&&IsCurrent()&&!closing&&ReferenceEquals(results,nextResults)
                 &&restoreSelectionRequest==browserSelectionRequest&&publicationInteraction==browserInteractionVersion)
@@ -786,7 +797,9 @@ public sealed partial class MainWindow : Window
     private async void SelectFile(object sender,SelectionChangedEventArgs e)
     {
         if(!closing&&!updatingBrowser&&!syncingBrowserSelection)CancelIncomingPreparation();
-        if(closing||updatingBrowser||sender is not ListViewBase view||SelectionPreview(view) is not FileRow row||ReferenceEquals(selected,row))return;
+        if(closing||updatingBrowser||syncingBrowserSelection||sender is not ListViewBase view)return;
+        if(view==ActiveBrowser&&SelectedDirectory(view) is {} directory){await SelectDirectoryCard(directory);return;}
+        if(SelectionPreview(view) is not FileRow row||ReferenceEquals(selected,row))return;
         await SelectPreview(row,preserveViewportIntent:restoringBrowserSelection);
     }
     private async Task SelectPreview(FileRow row,bool preserveViewportIntent=false,PendingFileOpen? fileOpen=null)
@@ -1214,6 +1227,7 @@ public sealed partial class MainWindow : Window
             BindVisibleContainer(sender,e.ItemContainer,null);
             return;
         }
+        if(!closing&&e.Item is DirectoryCard card){BindVisibleContainer(sender,e.ItemContainer,null);DemandDirectory(card);return;}
         if(closing||e.Item is not FileRow row||(!firstPageRows.Contains(row)&&(results is not {} source||source.IndexOf(row)<0)))return;
         BindVisibleContainer(sender,e.ItemContainer,row);ObserveThumbnailViewport(sender);QueueThumbnailViewport();
     }
@@ -1607,7 +1621,18 @@ public sealed partial class MainWindow : Window
         catch(OperationCanceledException){}
         catch(Exception ex){if(current==selection&&!closing)ShowError(ex);}
     }
-    private async void OpenSelected(object sender,DoubleTappedRoutedEventArgs e){if(selected is null)return;if(selected.Kind=="image")await EnterFullScreen();else if(selected.Kind is "text" or "markdown")await SetImmersive(true);else if(selected.Kind=="audio")PlayAudio(sender,new());else if(selected.Kind=="video"&&internalVideoByDefault){await SetImmersive(true);await PlayVideoCore();}else ExternalOpen(sender,new RoutedEventArgs());}
+    private async void OpenSelected(object sender,DoubleTappedRoutedEventArgs e)
+    {
+        if(sender is ListViewBase view&&SelectedDirectory(view) is {} directory)
+        {
+            var source=e.OriginalSource as DependencyObject;
+            while(source is not null&&source!=view&&source is not Microsoft.UI.Xaml.Controls.Primitives.SelectorItem)
+                source=Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(source);
+            if(source is Microsoft.UI.Xaml.Controls.Primitives.SelectorItem container&&ReferenceEquals(view.ItemFromContainer(container),directory))
+            {e.Handled=true;await OpenDirectoryCard(directory);}
+            return;
+        }
+        if(selected is null)return;if(selected.Kind=="image")await EnterFullScreen();else if(selected.Kind is "text" or "markdown")await SetImmersive(true);else if(selected.Kind=="audio")PlayAudio(sender,new());else if(selected.Kind=="video"&&internalVideoByDefault){await SetImmersive(true);await PlayVideoCore();}else ExternalOpen(sender,new RoutedEventArgs());}
     private async void SaveView(object sender,RoutedEventArgs e)
     {
         try
@@ -1628,7 +1653,11 @@ public sealed partial class MainWindow : Window
         try{await ManageViews();}catch(Exception ex){ShowError(ex);}
     }
     private static void SelectTag(ComboBox box,string tag){foreach(ComboBoxItem item in box.Items)if(item.Tag.ToString()==tag){box.SelectedItem=item;break;}}
-    public sealed record SavedView(string Root,FilterSpec Filter,string? SelectedPath=null,double ScrollOffset=0,bool Details=false,string? ScrollAnchorPath=null,PreviewBookmark? Preview=null);
+    public sealed record SavedView(string Root,FilterSpec Filter,string? SelectedPath=null,double ScrollOffset=0,bool Details=false,string? ScrollAnchorPath=null,PreviewBookmark? Preview=null)
+    {
+        public bool? Ordinary {get;init;}
+        public string? SelectedDirectoryPath {get;init;}
+    }
     private void ShowError(Exception ex){if(!closing)Status.Text=$"操作未完成：{UserMessages.Error(ex)}";}
     private void ShowPreviewError(Exception ex)
     {
@@ -1658,6 +1687,7 @@ public sealed partial class MainWindow : Window
             await Cleanup(CloseCapacityWindow);
             if(lastSession is not null)await Cleanup(()=>SaveLastSession(lastSession));if(settings is not null)await Cleanup(()=>settings.Save("desktop.json",new DesktopState(ThumbnailSize.Value,gridShowPaths,PreviewColumn.Width.Value,DetailsMode.IsChecked==true,treeFraction)));
             await Cleanup(()=>retired);
+            await Cleanup(ReleaseDirectoryPages);
             await Cleanup(RetireBackgroundScans);if(scanLog is not null)await Cleanup(()=>scanLog.DisposeAsync().AsTask());
             await Cleanup(DisposeMarkdownView);await Cleanup(DisposeTextSession);
             foreach(var task in new[]{scanTask,metadataTask,prefetchTask,capabilityTask,treeRefreshTask,physicalTreeTask,driveLabelsTask})if(task is not null)await Cleanup(()=>task);

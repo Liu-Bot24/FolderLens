@@ -48,8 +48,8 @@ public sealed partial class MainWindow
             // Explicit file activation starts a neutral browser query. Keep the
             // user's hidden-file choice; never reveal every hidden file silently.
             var filter=new FilterSpec{RootId=rootId.Length>0?rootId:"file-open",Kinds=[],ShowHidden=ShowHidden.IsChecked==true,
-                Grouping=folderGrouping,MaxFolderLevels=request.ShowImageViewer?1:null};
-            var view=new SavedView(parent,filter,null,0,DetailsMode.IsChecked==true);
+                Grouping=folderGrouping,MaxFolderLevels=request.ShowImageViewer?browseDepth:null};
+            var view=new SavedView(parent,filter,null,0,DetailsMode.IsChecked==true){Ordinary=request.ShowImageViewer||directoryMode.Ordinary};
             await OpenRoot(parent,preserveDirectoryScope:true,restoredView:view,fileOpen:request,
                 canAccept:()=>OwnsFileOpen(request),onAccepted:()=>{request.RootVersion=rootChangeVersion;request.Navigation=directoryNavigationRequest;});
             await TryConsumeFileOpen();

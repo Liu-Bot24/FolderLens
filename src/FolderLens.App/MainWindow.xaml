@@ -77,6 +77,33 @@
           <TextBlock Grid.Column="7" Text="{x:Bind DurationText, Mode=OneWay}"  TextTrimming="CharacterEllipsis" FontSize="12" Margin="0,0,8,0" />
         </Grid>
       </DataTemplate>
+      <DataTemplate x:Key="DirectoryTile" x:DataType="local:DirectoryCard">
+        <StackPanel Width="{x:Bind Width, Mode=OneWay}" Spacing="4" Padding="4,4,4,6" AutomationProperties.Name="{x:Bind Name, Mode=OneWay}">
+          <Border Height="{x:Bind IconHeight, Mode=OneWay}" Background="{ThemeResource ThumbnailMatBrush}" BorderBrush="{ThemeResource BrowserLineBrush}" BorderThickness="{ThemeResource AppearanceThumbnailBorder}" CornerRadius="{ThemeResource AppearanceThumbnailRadius}">
+            <Grid>
+              <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE8B7;" FontSize="{x:Bind IconSize, Mode=OneWay}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+              <Image Loaded="DirectoryIconLoaded" Stretch="Uniform" Margin="6" />
+            </Grid>
+          </Border>
+          <TextBlock Text="{x:Bind Name, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind FullPath, Mode=OneWay}" FontSize="{ThemeResource AppearanceFileNameSize}" TextTrimming="CharacterEllipsis"/>
+          <TextBlock Text="目录" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <TextBlock Text="{x:Bind RelativePath, Mode=OneWay}" Visibility="{x:Bind PathVisibility, Mode=OneWay}" FontSize="10" Foreground="{ThemeResource AppearancePathBrush}" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+      </DataTemplate>
+      <DataTemplate x:Key="DirectoryDetail" x:DataType="local:DirectoryCard">
+        <Grid Padding="8,5" Loaded="DetailRowLoaded" HorizontalAlignment="Left" AutomationProperties.Name="{x:Bind Name, Mode=OneWay}">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="210"/><ColumnDefinition Width="*"/><ColumnDefinition Width="65"/></Grid.ColumnDefinitions>
+          <Grid ColumnSpacing="6" Margin="0,0,8,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE8B7;" FontSize="14"/>
+            <TextBlock Grid.Column="1" Text="{x:Bind Name, Mode=OneWay}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind FullPath, Mode=OneWay}"/>
+          </Grid>
+          <TextBlock Grid.Column="1" Text="{x:Bind RelativePath, Mode=OneWay}" TextTrimming="CharacterEllipsis" FontSize="12" Margin="0,0,8,0"/>
+          <TextBlock Grid.Column="2" Text="目录" FontSize="12"/>
+        </Grid>
+      </DataTemplate>
+      <local:DirectoryTemplateSelector x:Key="TileSelector" DirectoryTemplate="{StaticResource DirectoryTile}" FileTemplate="{StaticResource Card}"/>
+      <local:DirectoryTemplateSelector x:Key="DetailsSelector" DirectoryTemplate="{StaticResource DirectoryDetail}" FileTemplate="{StaticResource DetailRow}"/>
       <Style x:Key="ColumnResizeGrip" TargetType="Thumb">
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb"><Grid Background="Transparent"><Border Opacity="{ThemeResource AppearanceDividerOpacity}" Width="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" HorizontalAlignment="Center" /></Grid></ControlTemplate></Setter.Value></Setter>
       </Style>
@@ -214,17 +241,39 @@
       <Button Grid.Column="5" Content="打开文件夹" Click="PickRoot" ToolTipService.ToolTip="选择要浏览的文件夹（Ctrl+O）" AutomationProperties.AutomationId="OpenFolder" />
       <TextBox x:Name="RootPath" Grid.Column="6" PlaceholderText="输入或选择要浏览的文件夹" KeyDown="RootPathKeyDown" ToolTipService.ToolTip="当前文件夹；输入路径后按 Enter 打开（Ctrl+L）" AutomationProperties.AutomationId="RootPath" />
       <StackPanel Grid.Column="7" Orientation="Horizontal" Spacing="6">
-        <DropDownButton x:Name="BrowseDepthButton" Content="查看层级：所有层级" ToolTipService.ToolTip="当前文件夹算第 1 层；限制向下显示的层数，不中断后台扫描" AutomationProperties.Name="查看层级">
-          <DropDownButton.Flyout><MenuFlyout Placement="BottomEdgeAlignedLeft">
-            <RadioMenuFlyoutItem Text="所有层级" Tag="all" GroupName="BrowseDepth" IsChecked="True" Click="ChooseBrowseDepth" />
-            <RadioMenuFlyoutItem Text="1 层（仅当前文件夹）" Tag="1" GroupName="BrowseDepth" Click="ChooseBrowseDepth" />
-            <RadioMenuFlyoutItem Text="2 层" Tag="2" GroupName="BrowseDepth" Click="ChooseBrowseDepth" />
-            <RadioMenuFlyoutItem Text="3 层" Tag="3" GroupName="BrowseDepth" Click="ChooseBrowseDepth" />
-            <RadioMenuFlyoutItem Text="4 层" Tag="4" GroupName="BrowseDepth" Click="ChooseBrowseDepth" />
-            <RadioMenuFlyoutItem Text="5 层" Tag="5" GroupName="BrowseDepth" Click="ChooseBrowseDepth" />
-            <MenuFlyoutSeparator />
-            <MenuFlyoutItem Text="自定义层数…" Click="CustomBrowseDepth" />
-          </MenuFlyout></DropDownButton.Flyout>
+        <DropDownButton x:Name="BrowseDepthButton" Content="穿透浏览" ToolTipService.ToolTip="浏览模式" AutomationProperties.Name="浏览模式" AutomationProperties.AutomationId="BrowseDepthButton">
+          <DropDownButton.Flyout>
+            <Flyout Placement="BottomEdgeAlignedLeft">
+              <StackPanel Width="232" Spacing="12">
+                <Border Padding="2" CornerRadius="8" BorderThickness="{ThemeResource AppearanceViewSwitcherBorder}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" Background="{ThemeResource ViewSwitcherTrackBrush}">
+                  <Grid ColumnSpacing="2" AutomationProperties.Name="浏览模式">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <ToggleButton x:Name="OrdinaryMode" Content="普通浏览" HorizontalAlignment="Stretch" Padding="8,5" CornerRadius="5" BorderThickness="0" Click="ChooseDirectoryMode" AutomationProperties.AutomationId="OrdinaryMode"/>
+                    <ToggleButton x:Name="ThroughMode" Grid.Column="1" Content="穿透浏览" IsChecked="True" HorizontalAlignment="Stretch" Padding="8,5" CornerRadius="5" BorderThickness="0" Click="ChooseDirectoryMode" AutomationProperties.AutomationId="ThroughMode"/>
+                  </Grid>
+                </Border>
+                <Grid x:Name="CrossDirectoryRow" Visibility="Collapsed" ToolTipService.ToolTip="仅适用于全屏查看图片和视频">
+                  <TextBlock Text="全屏时跨目录浏览" VerticalAlignment="Center" />
+                  <ToggleSwitch x:Name="CrossDirectorySwitch" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" IsOn="True" Toggled="ToggleCrossDirectory" AutomationProperties.Name="全屏时跨目录浏览"/>
+                </Grid>
+                <Grid x:Name="ThroughDepthRow">
+                  <TextBlock Text="查看层级" VerticalAlignment="Center"/>
+                  <DropDownButton x:Name="DepthOptions" Content="所有层级" MinWidth="112" HorizontalAlignment="Right" ToolTipService.ToolTip="当前目录算第 1 层">
+                    <DropDownButton.Flyout><MenuFlyout Placement="BottomEdgeAlignedRight">
+                      <RadioMenuFlyoutItem Text="所有层级" Tag="all" GroupName="BrowseDepth" IsChecked="True" Click="ChooseBrowseDepth" />
+                      <RadioMenuFlyoutItem Text="1 层（仅直属文件）" Tag="1" GroupName="BrowseDepth" Click="ChooseBrowseDepth" />
+                      <RadioMenuFlyoutItem Text="2 层" Tag="2" GroupName="BrowseDepth" Click="ChooseBrowseDepth" />
+                      <RadioMenuFlyoutItem Text="3 层" Tag="3" GroupName="BrowseDepth" Click="ChooseBrowseDepth" />
+                      <RadioMenuFlyoutItem Text="4 层" Tag="4" GroupName="BrowseDepth" Click="ChooseBrowseDepth" />
+                      <RadioMenuFlyoutItem Text="5 层" Tag="5" GroupName="BrowseDepth" Click="ChooseBrowseDepth" />
+                      <MenuFlyoutSeparator />
+                      <MenuFlyoutItem Text="自定义层数…" Click="CustomBrowseDepth" />
+                    </MenuFlyout></DropDownButton.Flyout>
+                  </DropDownButton>
+                </Grid>
+              </StackPanel>
+            </Flyout>
+          </DropDownButton.Flyout>
         </DropDownButton>
         <Button x:Name="CapacityButton" Content="目录容量" Click="ShowCapacity" ToolTipService.ToolTip="查看子文件夹大小、占比和排名" AutomationProperties.AutomationId="ShowCapacity" />
       </StackPanel>

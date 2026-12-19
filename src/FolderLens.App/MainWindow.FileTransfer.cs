@@ -124,7 +124,7 @@ public sealed partial class MainWindow
                 }
             }
             else foreach(var range in ranges)for(long i=range.Start;i<range.Start+range.Count;i++)
-            {Check();if(view.Items[(int)i] is FileRow {Item:{} item})await Accept(item);else throw new IOException("文件仍在加载，请稍后重试。");}
+            {Check();if(view.Items[checked((int)i+FolderCount(view))] is FileRow {Item:{} item})await Accept(item);else throw new IOException("文件仍在加载，请稍后重试。");}
             Check();await VerifyPublishedSelection();Check();
         }
         catch(OperationCanceledException) when(deadline.IsCancellationRequested&&!lifetime.IsCancellationRequested)

@@ -8,8 +8,19 @@ public sealed partial class MainWindow
     private int? browseDepth;
     private void UpdateBrowseDepthLabel()
     {
-        BrowseDepthButton.Content=browseDepth is {} levels?$"查看层级：{levels} 层":"查看层级：所有层级";
-        foreach(var item in ((MenuFlyout)BrowseDepthButton.Flyout).Items.OfType<RadioMenuFlyoutItem>())
+        bool ordinary=OrdinaryDirectory;
+        BrowseDepthButton.Content=ordinary?"普通浏览":"穿透浏览";
+        DepthOptions.Content=browseDepth is {} levels?$"{levels} 层":"所有层级";
+        ThroughMode.IsChecked=!ordinary;OrdinaryMode.IsChecked=ordinary;
+        CrossDirectoryRow.Visibility=ordinary?Visibility.Visible:Visibility.Collapsed;
+        ThroughDepthRow.Visibility=ordinary?Visibility.Collapsed:Visibility.Visible;
+        GroupingButton.IsEnabled=activeCollectionId is null&&!ordinary;
+        UpdateGroupingButton();
+        updatingModeControls=true;
+        try{CrossDirectorySwitch.IsOn=directoryMode.CrossFolders;}
+        finally{updatingModeControls=false;}
+        ToolTipService.SetToolTip(BrowseDepthButton,ordinary?"普通浏览":$"穿透浏览 · {DepthOptions.Content}");
+        foreach(var item in ((MenuFlyout)DepthOptions.Flyout).Items.OfType<RadioMenuFlyoutItem>())
             item.IsChecked=Equals(item.Tag,browseDepth?.ToString(System.Globalization.CultureInfo.InvariantCulture)??"all");
     }
     private async void ChooseBrowseDepth(object sender,RoutedEventArgs e)
@@ -23,6 +34,7 @@ public sealed partial class MainWindow
     }
     private async Task ApplyBrowseDepth(int? levels)
     {
+        if(OrdinaryDirectory)await SwitchDirectoryMode(false);
         browseDepth=levels;UpdateBrowseDepthLabel();
         // An explicit level choice replaces the directory-capacity "direct files" shortcut.
         if(advanced is not null)advanced=advanced with{ScopeDirectFiles=false};

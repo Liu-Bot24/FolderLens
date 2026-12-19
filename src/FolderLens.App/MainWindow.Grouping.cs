@@ -15,6 +15,13 @@ public sealed partial class MainWindow
     private VirtualRangeCollection<FileRow>? flatBrowserItems;
     private void UpdateGroupingButton()
     {
+        if(OrdinaryDirectory)
+        {
+            GroupingButton.Content="目录分组：未启用 ▾";
+            ToolTipService.SetToolTip(GroupingButton,"穿透浏览时可按目录分组");
+            ToolTipService.SetToolTip(SortField,"全部文件排序");
+            return;
+        }
         GroupingButton.Content=folderGrouping.Enabled?$"文件夹分组：{(folderGrouping.Levels=="all"?"全部层级":"仅下一级")} ▾":"文件夹分组：未启用 ▾";
         ToolTipService.SetToolTip(GroupingButton,folderGrouping.Enabled?"先按文件夹顺序，再按组内文件顺序浏览；点击修改或关闭分组":"开启文件夹分组，分别设置文件夹顺序和组内文件顺序");
         ToolTipService.SetToolTip(SortField,folderGrouping.Enabled?"组内文件排序":"全部文件排序");

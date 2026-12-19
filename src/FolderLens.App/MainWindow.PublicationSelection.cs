@@ -34,7 +34,14 @@ public sealed partial class MainWindow
             if(projected.Count>0&&projected[^1].End==start){var prior=projected[^1];projected[^1]=prior with{Count=prior.Count+count};}
             else projected.Add(new(start,count));
         }
-        if(browserGroups is null)foreach(var range in ranges)Add(range.Start,range.Count);
+        if(browserGroups is null)
+        {
+            int prefix=FolderCount(view);
+            if(prefix>0)
+                foreach(var r in view.SelectedRanges.Where(r=>r.FirstIndex<prefix))
+                    Add(r.FirstIndex,Math.Min((long)r.Length,prefix-r.FirstIndex));
+            foreach(var range in ranges)Add(range.Start+prefix,range.Count);
+        }
         else
         {
             long offset=0;int first=0;

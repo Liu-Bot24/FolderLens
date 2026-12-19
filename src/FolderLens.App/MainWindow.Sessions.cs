@@ -32,8 +32,10 @@ public sealed partial class MainWindow
         return index>=0&&index<list.Items.Count?BrowserPath(list.Items[index] as FileRow):null;
     }
     private SavedView CaptureView(FilterSpec? filter=null)=>new(root,filter??CurrentFilter(),BrowserPath(selected),immersive?browserOffset:FindScrollViewer(DetailsMode.IsChecked==true?FilesList:FilesGrid)?.VerticalOffset??0,DetailsMode.IsChecked==true,
-        immersive?(selected?.Ordinal==browserEntryOrdinal?browserAnchorPath:BrowserPath(selected)):VisibleBrowserPath(),CapturePreviewBookmark());
-    private SavedView? CaptureClosingView()=>lastAppliedFilter is {} filter&&filter.RootId==rootId?CaptureView(filter):null;
+        immersive?(selected?.Ordinal==browserEntryOrdinal?browserAnchorPath:BrowserPath(selected)):VisibleBrowserPath(),CapturePreviewBookmark())
+        {Ordinary=directoryMode.Ordinary,SelectedDirectoryPath=OrdinaryDirectory?SelectedDirectory(ActiveBrowser)?.FullPath:null};
+    private SavedView? CaptureClosingView()=>lastAppliedFilter is {} filter&&filter.RootId==rootId
+        ?CaptureView(OrdinaryDirectory&&TrySubmittedBrowserFilter(out var accepted)?accepted:filter):null;
     private SavedView? CaptureAcceptedView()=>TrySubmittedBrowserFilter(out var filter)?CaptureView(filter):CaptureClosingView();
     private static FilterSpec NormalizeSavedBrowserFilter(FilterSpec filter)
     {
@@ -111,7 +113,7 @@ public sealed partial class MainWindow
             saved=saved with{Root=nextRoot,Filter=saved.Filter with{DirectoryScope=""},SelectedPath=Rebase(saved.SelectedPath),ScrollAnchorPath=Rebase(saved.ScrollAnchorPath)};
         }
         var previous=CaptureAcceptedView();
-        bool sameRoot=previous is not null&&browserRootReady&&!replacingRoot&&string.Equals(root,saved.Root,StringComparison.Ordinal)&&previous.Filter.HasSameScanPolicy(saved.Filter);
+        bool sameRoot=(saved.Ordinary is null||saved.Ordinary==directoryMode.Ordinary)&&previous is not null&&browserRootReady&&!replacingRoot&&string.Equals(root,saved.Root,StringComparison.Ordinal)&&previous.Filter.HasSameScanPolicy(saved.Filter);
         restoringView=true;long revision=++viewRestoreRevision,requestedRoot=rootChangeVersion+(sameRoot?0:1);
         long interaction=browserInteractionVersion;bool accepted=false;
         bool OwnsRestore()=>!closing&&revision==viewRestoreRevision&&navigation==directoryNavigationRequest;
@@ -216,6 +218,7 @@ public sealed partial class MainWindow
             if((anchorOrdinal??selectedOrdinal) is {} visible)list.ScrollIntoView(sourceResults[(int)visible],ScrollIntoViewAlignment.Leading);
             else if(restoreStart)RestorePublicationViewport(list,0);
             else FindScrollViewer(list)?.ChangeView(null,double.IsFinite(saved.ScrollOffset)?Math.Max(0,saved.ScrollOffset):0,null,true);
+            if(OrdinaryDirectory&&saved.SelectedDirectoryPath is {} pathToRestore)await RestoreDirectoryCard(pathToRestore,false);
             Status.Text="";
     }
     private async Task SaveLastSession(SavedView? captured=null)

@@ -34,7 +34,7 @@ public sealed partial class MainWindow
         try
         {
             if(store is null||rootId.Length==0){FormatChoicesStatus.Text="请先打开文件夹。";return;}
-            var choices=await store.ReadFileExtensions(CurrentFilter(),stop.Token);
+            var choices=await store.ReadFileExtensions(directoryMode.Files(CurrentFilter()),stop.Token);
             if(closing||revision!=rootChangeVersion||stop.IsCancellationRequested)return;
             if(currentGeneration!=generation){FormatChoicesStatus.Text="目录范围已变化，请重新打开格式列表。";return;}
             updatingFormatChoices=true;

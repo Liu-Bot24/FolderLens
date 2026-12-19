@@ -36,7 +36,7 @@ public sealed partial class MainWindow
         if(filter.Raw!="any")parts.Add(filter.Raw=="only"?"仅 RAW":"排除 RAW");
         if(filter.HidePairedRaw)parts.Add("隐藏与 JPG 同名的 RAW");
         if(filter.Animation!="any")parts.Add(filter.Animation=="animated"?"仅动图":"仅静态图");
-        if(filter.CollectionId is null&&filter.MaxFolderLevels is {} levels)parts.Add($"最多查看 {levels} 层（当前文件夹为第 1 层）");
+        if(!OrdinaryDirectory&&filter.CollectionId is null&&filter.MaxFolderLevels is {} levels)parts.Add($"最多查看 {levels} 层（当前文件夹为第 1 层）");
         if(filter.Exclusions.Length>0)parts.Add($"已设置 {filter.Exclusions.Length} 条文件夹排除条件");
         if(filter.DirectoryRules.Any(r=>r.Enabled))parts.Add($"文件夹筛选：{filter.DirectoryRules.Count(r=>r.Enabled)} 条规则");
         foreach(var date in filter.Dates)

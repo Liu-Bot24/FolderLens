@@ -120,7 +120,7 @@ public sealed partial class MainWindow
             if(binding.Action is ViewerAction.Previous or ViewerAction.Next or ViewerAction.First or ViewerAction.Last or ViewerAction.Left or ViewerAction.Right or ViewerAction.Up or ViewerAction.Down)return false;
             if(binding.Action==ViewerAction.ToggleBrowser&&!IsInFileList(source))return false;
         }
-        if(binding.Action is ViewerAction.ToggleBrowser)return selected is not null||results?.Count>0;
+        if(binding.Action is ViewerAction.ToggleBrowser)return SelectedDirectory(ActiveBrowser) is not null||selected is not null||results?.Count>0;
         if(selected is null)return false;
         if(binding.Action is ViewerAction.RenameFile or ViewerAction.DeleteFile)return selected.Item is not null&&!fileOperationBusy&&(immersive||fullScreen||IsInFileList(source)||IsInViewerSurface(source));
         if(binding.Action==ViewerAction.CopyFilePath)return selected.Item is not null;
@@ -182,7 +182,7 @@ public sealed partial class MainWindow
                 case ViewerAction.Refresh: RefreshRoot(this,new());return;
                 case ViewerAction.Slideshow: ToggleSlideshow(this,new());return;
                 case ViewerAction.ToggleFullScreen: if(fullScreen)await LeaveFullScreen(toBrowser:false);else await EnterFullScreen();return;
-                case ViewerAction.ToggleBrowser: if(immersive||fullScreen)await ReturnToBrowser();else await EnterFullScreen();return;
+                case ViewerAction.ToggleBrowser: if(immersive||fullScreen)await ReturnToBrowser();else if(SelectedDirectory(ActiveBrowser) is {} directory)await OpenDirectoryCard(directory);else await EnterFullScreen();return;
                 case ViewerAction.ToggleWindowViewer: if(immersive||fullScreen)await ReturnToBrowser();else{await SetImmersive(true);FocusIfForeground(ImageInput,FocusState.Programmatic);}return;
                 case ViewerAction.ReturnBrowser: await ReturnToBrowser();return;
                 case ViewerAction.Previous: Navigate(-1);return;

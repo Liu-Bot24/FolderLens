@@ -42,9 +42,23 @@ public sealed partial class MainWindow
         // A collapsed ListView still receives every notification and may build a
         // nonvirtual item cache. Only the displayed view owns a source subscription.
         bool prior=syncingBrowserSelection;syncingBrowserSelection=true;
-        if(!ReferenceEquals(source,flatBrowserItems))firstPageRows.Clear();
+        if(!ReferenceEquals(source,flatBrowserItems)&&source is not DirectoryBrowserItems)firstPageRows.Clear();
         try
         {
+            if(source is VirtualRangeCollection<FileRow> files&&directoryPages is {Count:>0} folders&&OrdinaryDirectory)
+                source=new DirectoryBrowserItems(folders,files);
+            var view=ActiveBrowser;
+            bool details=view==FilesList;
+            if(source is DirectoryBrowserItems&&view.ItemTemplateSelector is null)
+            {
+                view.ItemsSource=null;view.ItemTemplate=null;
+                view.ItemTemplateSelector=(DataTemplateSelector)Shell.Resources[details?"DetailsSelector":"TileSelector"];
+            }
+            else if(source is not DirectoryBrowserItems&&view.ItemTemplateSelector is not null)
+            {
+                view.ItemsSource=null;view.ItemTemplateSelector=null;
+                view.ItemTemplate=(DataTemplate)Shell.Resources[details?"DetailRow":"Card"];
+            }
             if(DetailsMode.IsChecked==true){FilesList.ItemsSource=source;FilesGrid.ItemsSource=null;}
             else{FilesGrid.ItemsSource=source;FilesList.ItemsSource=null;}
         }
@@ -53,7 +67,14 @@ public sealed partial class MainWindow
     private IReadOnlyList<OrdinalRange> SelectedOrdinals(ListViewBase view)
     {
         var ranges=view.SelectedRanges.Select(range=>new OrdinalRange(range.FirstIndex,range.Length));
-        if(browserGroups is null)return OrdinalSelection.Normalize(ranges,view.Items.Count);
+        if(browserGroups is null)
+        {
+            int prefix=FolderCount(view);
+            if(prefix==0)return OrdinalSelection.Normalize(ranges,view.Items.Count);
+            var files=ranges.Where(r=>r.End>prefix)
+                .Select(r=>new OrdinalRange(Math.Max(0,r.Start-prefix),r.End-Math.Max(prefix,r.Start)));
+            return OrdinalSelection.Normalize(files,view.Items.Count-prefix);
+        }
         var mapped=new List<OrdinalRange>();long offset=0;
         foreach(var group in browserGroups)
         {
@@ -114,7 +135,7 @@ public sealed partial class MainWindow
         }
         FilesGrid.Visibility=details?Visibility.Collapsed:Visibility.Visible;DetailsPane.Visibility=details?Visibility.Visible:Visibility.Collapsed;
         AttachBrowserView(source);
-        if(results is null&&firstPageSequence.Length==0)return;
+        if(results is null&&firstPageSequence.Length==0&&FolderCount(next)==0)return;
         syncingBrowserSelection=true;
         try
         {
