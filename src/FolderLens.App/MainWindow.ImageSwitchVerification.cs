@@ -19,6 +19,17 @@ public sealed partial class MainWindow
         string next=Path.Combine(root,((FileRow)results![2]!).RelativePath);
         report["nextTargetRetained"]=prefetched.Any(item=>item.Path==next&&item.Bitmap is not null);
         if(!(bool)report["nextTargetRetained"])throw new InvalidOperationException("反向后另一侧预取淘汰了下一张刚命中的缓存。");
+        await SetImmersive(true);
+        prefetchStop.Cancel();if(prefetchTask is not null)await prefetchTask;
+        ClearPrefetchedImages();
+        await SelectPreview((FileRow)results![4]!);if(prefetchTask is not null)await prefetchTask;
+        string ahead=SourcePath((FileRow)results[7]!);
+        report["forwardLookahead"]=prefetched.Any(p=>p.Path==ahead&&p.Bitmap is not null);
+        if(!(bool)report["forwardLookahead"]||preparedPrefetchBytes>PreparedPrefetchLimit)
+            throw new InvalidOperationException("沉浸查看未预备前方第三项或超出缓存预算。");
+        await SelectPreview((FileRow)results[3]!);if(prefetchTask is not null)await prefetchTask;
+        if(!prefetched.Any(p=>p.Path==SourcePath((FileRow)results[4]!)&&p.Bitmap is not null))
+            throw new InvalidOperationException("回退后未保留刚看过的文件。");
         report["status"]="PASS";
     }
     private async Task VerifyPreparedCache(string source,Dictionary<string,object> report)

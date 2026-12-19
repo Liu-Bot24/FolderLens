@@ -22,6 +22,21 @@ public sealed class WorkerAdmissionTests
         }
         finally{foreach(var lease in leases)lease.Dispose();}
     }
+    [Theory][InlineData(6,2)][InlineData(7,3)][InlineData(8,4)][InlineData(16,4)]
+    public async Task FitPredictionUsesIdleThreadsWithoutBlockingTheForeground(int cpu,int expected)
+    {
+        var coordinator=new WorkerResources(new(0,16L<<30,6L<<30,8L<<30,0,0,0,cpu,false,true));
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var fit=await coordinator.Acquire(WorkerPriority.Prefetch,stop.Token);
+        Assert.Equal(expected,fit.CpuThreads);
+        var visible=coordinator.Acquire(WorkerPriority.Visible,stop.Token);
+        using var foreground=await coordinator.Acquire(WorkerPriority.Foreground,stop.Token);
+        Assert.Equal(4,foreground.CpuThreads);
+        if(cpu<=8)Assert.False(visible.IsCompleted);
+        fit.Dispose();
+        using var thumb=await visible;
+        Assert.True(thumb.CpuThreads+foreground.CpuThreads<=cpu);
+    }
     [Theory][InlineData(2)][InlineData(3)][InlineData(4)]
     public async Task QueuedForegroundDrainsBackgroundBeforeLaterWork(int cpu)
     {

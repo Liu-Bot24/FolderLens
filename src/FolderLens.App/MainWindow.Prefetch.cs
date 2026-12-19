@@ -14,14 +14,43 @@ public sealed partial class MainWindow
     private Task? prefetchTask;
     private PendingImagePrefetch? pendingImagePrefetch;
     private int prefetchDirection=1;
+    private long lastNavigation;
+    private int directionalRun;
+    private double fitLatencyMs;
+    private void ObserveFitLatency(long start)
+    {
+        double elapsed=System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        fitLatencyMs=fitLatencyMs==0?elapsed:.75*fitLatencyMs+.25*elapsed;
+    }
+    private void TrackPrefetchDirection(FileRow target)
+    {
+        if(selected is not {} previous||previous.Ordinal==target.Ordinal)
+        {
+            directionalRun=0;
+            lastNavigation=0;
+            return;
+        }
+        int direction=target.Ordinal>previous.Ordinal?1:-1;
+        long now=System.Diagnostics.Stopwatch.GetTimestamp();
+        var elapsed=System.Diagnostics.Stopwatch.GetElapsedTime(lastNavigation,now);
+        bool adjacent=Math.Abs(target.Ordinal-previous.Ordinal)==1 ||
+            results?.Navigation?.Move((int)previous.Ordinal,direction)==target.Ordinal;
+        directionalRun=adjacent && lastNavigation!=0 && direction==prefetchDirection &&
+            elapsed<TimeSpan.FromMilliseconds(800)?Math.Min(3,directionalRun+1):adjacent?1:0;
+        prefetchDirection=direction;
+        lastNavigation=now;
+    }
     private sealed record PendingImagePrefetch(FileRow Row,string Root,long Epoch,long Generation,int Width,int Height,CancellationToken Token)
     {
         public TaskCompletionSource Completed {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public long Started;
         public bool PixelsDecoded;
     }
-    // A low-priority decode may be slower than a new foreground request. Adopt only
-    // after decoding has finished; file transfer/bitmap preparation can still be pending.
-    private bool CanAdoptPrefetch(FileRow row)=>pendingImagePrefetch is {PixelsDecoded:true} pending&&!pending.Token.IsCancellationRequested&&ReferenceEquals(pending.Row,row)&&pending.Root==rootId&&pending.Epoch==epoch&&pending.Generation==generation;
+    // Only give a matching decode with a substantial head start a chance
+    // to complete. Never hold up a reversal or unrelated selection.
+    private bool CanAdoptPrefetch(FileRow row)=>pendingImagePrefetch is {} pending&&!pending.Token.IsCancellationRequested&&
+        ReferenceEquals(pending.Row,row)&&pending.Root==rootId&&pending.Epoch==epoch&&pending.Generation==generation&&
+        (pending.PixelsDecoded||pending.Started!=0&&System.Diagnostics.Stopwatch.GetElapsedTime(pending.Started).TotalMilliseconds>=Math.Clamp(.55*fitLatencyMs,40,200));
     private readonly LinkedList<PrefetchedImage> prefetched=[];
     private long prefetchBytes;
     private long preparedPrefetchBytes;
@@ -55,6 +84,7 @@ public sealed partial class MainWindow
         public CanvasBitmap? Bitmap;
         public long DeviceRevision;
         public long BitmapBytes;
+        public bool WasDisplayed;
     }
     private void ReleasePreparedImage(PrefetchedImage image)
     {
@@ -84,7 +114,7 @@ public sealed partial class MainWindow
         long cost=checked((long)fitBitmap.SizeInPixels.Width*fitBitmap.SizeInPixels.Height*4);
         if(cost>PreparedPrefetchLimit)return;
         foreach(var old in prefetched.Where(item=>item.Root==cached.Root&&item.Path==cached.Path).ToArray())RemovePrefetchedImage(old);
-        cached.Bitmap=fitBitmap;fitBitmap=null;cached.BitmapBytes=cost;
+        cached.Bitmap=fitBitmap;fitBitmap=null;cached.BitmapBytes=cost;cached.WasDisplayed=true;
         prefetched.AddFirst(cached);preparedPrefetchBytes+=cost;TrimFitHistory();
     }
     private void TrackDisplayedFit(WorkerEnvelope message)
@@ -142,7 +172,8 @@ public sealed partial class MainWindow
         string path=SourcePath(row);
         if(CanAdoptPrefetch(row)&&pendingImagePrefetch is {} pending&&pending.Width>=width&&pending.Height>=height)
         {
-            try{await pending.Completed.Task.WaitAsync(TimeSpan.FromMilliseconds(200),token);}
+            int grace=pending.PixelsDecoded?200:(int)Math.Clamp(fitLatencyMs*1.1,25,310);
+            try{await pending.Completed.Task.WaitAsync(TimeSpan.FromMilliseconds(grace),token);}
             catch(TimeoutException){token.ThrowIfCancellationRequested();if(ReferenceEquals(pendingImagePrefetch,pending))prefetchStop.Cancel();}
         }
         var cached=prefetched.FirstOrDefault(item=>item.Root==rootId&&item.Epoch==epoch&&item.Path==path&&item.Version==row.Item!.Version&&FitsTarget(item,width,height));
@@ -190,13 +221,13 @@ public sealed partial class MainWindow
         displayedFit=cached;cached.DeviceRevision=imageResourceRevision;
         return true;
     }
-    private void SchedulePrefetch(long current)
+    private void SchedulePrefetch(long current,bool yieldToInput=false,bool loadingTarget=false)
     {
         if(verifyColdSwitch)return;
         prefetchStop.Cancel();prefetchStop.Dispose();prefetchStop=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        var token=prefetchStop.Token;prefetchTask=PrefetchNeighbours(current,token);
+        var token=prefetchStop.Token;prefetchTask=PrefetchNeighbours(current,token,yieldToInput,loadingTarget);
     }
-    private async Task PrefetchNeighbours(long current,CancellationToken token)
+    private async Task PrefetchNeighbours(long current,CancellationToken token,bool yieldToInput,bool loadingTarget)
     {
         using var work=browserWork.Enter();if(work is null||closing)return;
         if(selected is null||results is null||prefetchWorker is null||WorkerResources.Shared.Snapshot.UnderPressure)return;
@@ -206,10 +237,33 @@ public sealed partial class MainWindow
 
         try
         {
-            foreach(long index in new[]{ordinal+prefetchDirection,ordinal-prefetchDirection})
+            // A held key can select another file within one frame of a hit.
+            // Avoid starting and immediately tearing down the warm worker.
+            if(yieldToInput)await Task.Delay(48,token);
+            var resources=WorkerResources.Shared.Snapshot;
+            long budget=Math.Min(PreparedPrefetchLimit,Math.Max(0,resources.SoftLimitBytes-resources.ProcessTreeBytes));
+            // Backtracking in a hot set must not evict the pictures we just saw
+            // to speculate past the end of the user's repeated range.
+            bool extend=(immersive||fullScreen)&&(loadingTarget||displayedFit?.WasDisplayed!=true);
+            var plan=PreviewSequence.Prefetch(checked((int)ordinal),sourceResults.Count,sourceResults.Navigation,
+                prefetchDirection,width,height,budget,extend,directionalRun>=2&&fitLatencyMs<600);
+            foreach(int index in plan)
             {
-                token.ThrowIfCancellationRequested();if(index<0||index>=sourceResults.Count)continue;
-                var row=(FileRow)sourceResults[(int)index]!;await sourceResults.EnsureLoaded(row,token);if(row.Kind!="image")continue;
+                token.ThrowIfCancellationRequested();
+                if(sourceResults!=results||current!=selection||WorkerResources.Shared.Snapshot.UnderPressure)return;
+                var row=(FileRow)sourceResults[index]!;await sourceResults.EnsureLoaded(row,token);
+                if(current!=selection||sourceResults!=results||token.IsCancellationRequested)return;
+                if(row.Item is null||row.Kind!="image")continue;
+                // A warm prediction needs no I/O. Actual display still probes
+                // the source before transferring bitmap ownership.
+                string path=SourcePath(row);
+                if(displayedFit is {} shown&&shown.Path==path&&shown.Version==row.Item?.Version&&shown.Root==rootId&&shown.Epoch==epoch)continue;
+                if(row.Item is {} item&&prefetched.FirstOrDefault(p=>p.Root==rootId&&p.Epoch==epoch&&p.Path==path
+                    &&p.Version==item.Version&&p.Bitmap is not null&&p.DeviceRevision==imageResourceRevision&&FitsTarget(p,width,height)) is {} warm)
+                {
+                    if(Math.Abs(index-ordinal)==1&&prefetched.Remove(warm))prefetched.AddFirst(warm);
+                    continue;
+                }
                 bool missingProperties=Stamp(row) is null;
                 var properties=await ResolveRow(row,sourceRootId,token);
                 if(current!=selection||sourceRootId!=rootId||sourceEpoch!=epoch||sourceGeneration!=generation||sourceResults!=results||token.IsCancellationRequested)return;
@@ -219,7 +273,7 @@ public sealed partial class MainWindow
                 bool RowStillCurrent()=>sourceResults==results||results?.IndexOf(row)>=0&&row.Item is {} item&&SameCollectionObservation(item,observation);
                 if(await FindPrefetched(row,width,height,token) is {} ready)
                 {await PreparePrefetchedImage(ready,token);continue;}
-                string path=SourcePath(row);ImageReply? reply=null;
+                ImageReply? reply=null;
                 var pending=new PendingImagePrefetch(row,sourceRootId,sourceEpoch,sourceGeneration,width,height,token);pendingImagePrefetch=pending;
                 try
                 {
@@ -229,10 +283,11 @@ public sealed partial class MainWindow
                     if(sourceStat!=expectedStamp)continue;
                     bool raw=FileKinds.Raw.Contains(Path.GetExtension(path));
                     var context=new RequestContext(sourceRootId,sourceEpoch,sourceGeneration,current,row.Item!.Version,1);
+                    pending.Started=System.Diagnostics.Stopwatch.GetTimestamp();
                     reply=verifyEncodedPrefetch
                         ?await prefetchWorker.Request(path,raw?"rawEmbedded":"fit",context,new(width,height),token,expectedStamp,approvedCloud.Contains(CloudKey(row)))
                         :await prefetchWorker.RequestPixels(path,raw?"rawEmbedded":"fit",context,new(width,height),token,expectedStamp,approvedCloud.Contains(CloudKey(row)));
-                    pending.PixelsDecoded=true;
+                    pending.PixelsDecoded=true;ObserveFitLatency(pending.Started);
                     if(verifyPrefetchBarrier is not null)await verifyPrefetchBarrier(row,token);
                     if(reply.Message.Metadata!.Value.GetProperty("isAnimated").GetBoolean())continue;
                     long encodedLength=reply.Message.Pixels?.ByteLength??new FileInfo(reply.AssetPath!).Length;if(encodedLength>PrefetchPayloadLimit)continue;
@@ -254,7 +309,9 @@ public sealed partial class MainWindow
                 }
                 // An incremental publication can retain this row, but its old
                 // ordinal sequence must not be used to prefetch another neighbour.
-                if(sourceResults!=results)return;
+                if(sourceResults!=results||current!=selection)return;
+                if(extend&&directionalRun>0&&Math.Abs(index-ordinal)==1)
+                    await Task.Delay(48,token);
             }
         }
         catch(OperationCanceledException){}

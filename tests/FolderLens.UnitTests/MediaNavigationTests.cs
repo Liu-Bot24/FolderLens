@@ -33,6 +33,28 @@ public sealed class MediaNavigationTests
     }
     [Fact] public void NoMediaNeighborKeepsCurrentImage()=>Assert.Equal(0,PreviewSequence.Move(["image","text","audio","other"],0,10));
 
+    [Fact] public void PredictionsFollowDirectionBudgetAndVideoBoundaries()
+    {
+        static MediaSequence Make(params string[] kinds)
+        {
+            var builder=new MediaSequence.Builder();
+            foreach(string kind in kinds)builder.Add(kind);
+            return builder.Build()!;
+        }
+        var images=Make(Enumerable.Repeat("image",16).ToArray());
+        int[] Plan(int direction,int capacity,bool viewing=true,bool continuous=true)=>
+            PreviewSequence.Prefetch(6,16,images,direction,4000,2000,32_000_000L*capacity,viewing,continuous).ToArray();
+        Assert.Equal([7,5,8,4,9,10,11],Plan(1,8));
+        Assert.Equal([5,7,4,3],Plan(-1,6,true,false));
+        Assert.Equal([7,5],Plan(1,6,false));
+        Assert.Equal([5,7],Plan(-1,2));
+        Assert.Equal([5],Plan(-1,1));
+        Assert.Empty(Plan(1,0));
+        var mixed=Make("image","text","image","other","image","video","image");
+        Assert.Equal([4,0],PreviewSequence.Prefetch(2,7,mixed,1,800,600,128<<20,true,true));
+        Assert.Empty(PreviewSequence.Prefetch(6,7,mixed,1,800,600,128<<20,true,true));
+    }
+
     [Fact] public void PackedSequenceAgreesWithLinearWalkAtBitBoundariesAndAfterLargeJumps()
     {
         var random=new Random(20261220);

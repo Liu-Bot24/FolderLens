@@ -79,14 +79,22 @@ public sealed class WorkerResources
             {pending.Remove(canceled);canceled.Completion.TrySetCanceled(canceled.Cancellation);}
             int foregroundCount=active.Count(a=>a.Priority==WorkerPriority.Foreground),backgroundCount=active.Count-foregroundCount;
             int usedThreads=active.Sum(a=>a.CpuThreads),foregroundThreads=Math.Min(4,cpuThreads);
-            int Threads(WorkerPriority priority)=>priority==WorkerPriority.Foreground?foregroundThreads:Math.Max(1,(cpuThreads-foregroundThreads)/ThumbnailConcurrency);
+            int Threads(WorkerPriority priority)=>priority switch
+            {
+                WorkerPriority.Foreground=>foregroundThreads,
+                // There is one fit predictor. It can use idle CPU without
+                // borrowing the reserved budget of the foreground request.
+                WorkerPriority.Prefetch=>Math.Clamp(cpuThreads-foregroundThreads-usedThreads+foregroundCount*foregroundThreads,1,4),
+                _=>Math.Max(1,(cpuThreads-foregroundThreads)/ThumbnailConcurrency)
+            };
             bool drainingForForeground=foregroundCount==0&&usedThreads+foregroundThreads>cpuThreads&&pending.Any(waiter=>waiter.Priority==WorkerPriority.Foreground&&(waiter.Lane!=WorkerLane.VideoCover||!active.Any(a=>a.Lane==WorkerLane.VideoCover)));
             bool CanRun(Waiter waiter)
             {
                 if(waiter.Priority!=WorkerPriority.Foreground&&drainingForForeground)return false;
                 if(waiter.Lane==WorkerLane.VideoCover&&active.Any(a=>a.Lane==WorkerLane.VideoCover))return false;
                 if(waiter.Priority==WorkerPriority.Foreground?foregroundCount>=1:backgroundCount>=ThumbnailConcurrency||snapshot.UnderPressure)return false;
-                return usedThreads+Threads(waiter.Priority)<=cpuThreads;
+                int reserve=cpuThreads>=6&&foregroundCount==0&&waiter.Priority!=WorkerPriority.Foreground?foregroundThreads:0;
+                return usedThreads+Threads(waiter.Priority)<=cpuThreads-reserve;
             }
             Waiter? next=pending.Where(CanRun).OrderBy(w=>w.Priority).FirstOrDefault();
             if(next is null)break;

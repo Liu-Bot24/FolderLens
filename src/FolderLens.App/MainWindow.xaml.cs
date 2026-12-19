@@ -787,7 +787,7 @@ public sealed partial class MainWindow : Window
         rawPreviewOnly=false;
         AnimationButton.Visibility=ReplayAnimationButton.Visibility=Visibility.Collapsed;
         pendingAnimationBitmap?.Dispose();pendingAnimationBitmap=null;animationFrameIndex=animationNextFrame=0;animationNeedsOpen=true;animationDeadline=0;animationCompletedLoops=0;animationCompleted=false;animationRevision++;
-        if(selected is {} previous&&previous.Ordinal!=row.Ordinal)prefetchDirection=row.Ordinal>previous.Ordinal?1:-1;
+        TrackPrefetchDirection(row);
         if(!CanAdoptPrefetch(row))prefetchStop.Cancel();slideTimer?.Stop();animationTimer?.Stop();animationRunning=false;StopVideo();StopAudio();AudioState.Text="";AudioTools.Visibility=Visibility.Collapsed;FrameTools.Visibility=Visibility.Collapsed;imagePage=0;imagePageCount=1;
         MarkdownHost.Visibility=Visibility.Collapsed;markdownImages.Clear();
         selected=row;requestedImagePage=null;selectionStop.Cancel();selectionStop.Dispose();selectionStop=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);var token=selectionStop.Token;long current=++selection;PreparePreview();FileTitle.Text=row.Name;QualityLabel.Text="正在读取…";
@@ -848,6 +848,7 @@ public sealed partial class MainWindow : Window
         string path=SourcePath(row);int width=Math.Max(256,(int)(ImageCanvas.ActualWidth*Shell.XamlRoot.RasterizationScale)),height=Math.Max(256,(int)(ImageCanvas.ActualHeight*Shell.XamlRoot.RasterizationScale));
         RecordPreviewStage(current,"prefetch");
         bool raw=FileKinds.Raw.Contains(Path.GetExtension(path));var cached=await FindPrefetched(row,width,height,cancellation);WorkerEnvelope? message=null;
+        bool startedPrefetch=false;
         verifyPreviewStage?.Invoke(cached is null?"prefetchMiss":"prefetchHit");
         if(current!=selection||cancellation.IsCancellationRequested)return;
         if(cached is not null)
@@ -859,9 +860,19 @@ public sealed partial class MainWindow : Window
         if(cached is null)
         {
             RecordPreviewStage(current,"decode");
-            var reply=raw
-                ?await RawPreview.Open(operation=>previewWorker!.RequestPixels(path,operation,Context(row,current),new(width,height),cancellation,Stamp(row),approvedCloud.Contains(CloudKey(row))))
-                :await previewWorker!.RequestPixels(path,"fit",Context(row,current),new(width,height),cancellation,Stamp(row),approvedCloud.Contains(CloudKey(row)));
+            long start=Stopwatch.GetTimestamp();
+            var request=raw
+                ?RawPreview.Open(operation=>previewWorker!.RequestPixels(path,operation,Context(row,current),new(width,height),cancellation,Stamp(row),approvedCloud.Contains(CloudKey(row))))
+                :previewWorker!.RequestPixels(path,"fit",Context(row,current),new(width,height),cancellation,Stamp(row),approvedCloud.Contains(CloudKey(row)));
+            // The visible request always enters the foreground lane first.
+            // Use the existing lower-priority worker to overlap the next JPEG.
+            if((immersive||fullScreen)&&directionalRun>0&&Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg"&&
+                WorkerResources.Shared.Snapshot is {UnderPressure:false,CpuThreads:>=6}&&fitLatencyMs<600)
+            {
+                SchedulePrefetch(current,loadingTarget:true);startedPrefetch=true;
+            }
+            var reply=await request;
+            if(current==selection)ObserveFitLatency(start);
             message=reply.Message;
             verifyPreviewStage?.Invoke("workerFit");
             var decoded=message.Metadata!.Value;
@@ -889,7 +900,7 @@ public sealed partial class MainWindow : Window
         {
             var metadata=message!.Metadata!.Value;bool animated=metadata.GetProperty("isAnimated").GetBoolean();imagePageCount=animated?1:metadata.GetProperty("pages").GetInt32();FrameTools.Visibility=animated||imagePageCount>1?Visibility.Visible:Visibility.Collapsed;AnimationButton.Visibility=ReplayAnimationButton.Visibility=animated?Visibility.Visible:Visibility.Collapsed;PreviousPageButton.Visibility=NextPageButton.Visibility=ImagePageLabel.Visibility=animated?Visibility.Collapsed:Visibility.Visible;ImagePageLabel.Text=$"1 / {imagePageCount}";
             if(animated){animationRunning=true;await AdvanceAnimation(true);}
-            SchedulePrefetch(current);
+            if(!startedPrefetch&&current==selection)SchedulePrefetch(current,yieldToInput:cached is {WasDisplayed:false}&&directionalRun>=2);
         }
     }
     private static bool CanRetainRawPreview(Exception error)=>MediaPreviewFallback.CanRetainRawPreview(error);
