@@ -238,7 +238,12 @@ public sealed partial class MainWindow
         bool affected=activeCollectionId==id||includedCollectionIds.Contains(id)||excludedCollectionIds.Contains(id);
         includedCollectionIds=includedCollectionIds.Where(value=>value!=id).ToArray();
         excludedCollectionIds=excludedCollectionIds.Where(value=>value!=id).ToArray();
-        RefreshCollectionBadges();await RefreshCollectionsTree();
+        RefreshCollectionBadges();
+        var badges=collectionBadgeTask;
+        await RefreshCollectionsTree();
+        // Once the dialog reports completion the next star click reads
+        // IsCollected. Finish the visible badge refresh before handing back.
+        await badges.WaitAsync(lifetime.Token);
         if(activeCollectionId==id)await LeaveDeletedCollection(id);
         else if(affected)await RefreshQuery(preserveViewport:true);
     }

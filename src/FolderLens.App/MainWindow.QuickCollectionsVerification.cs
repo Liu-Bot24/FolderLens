@@ -118,10 +118,19 @@ public sealed partial class MainWindow
         await QuickCollect(first);
         if(first.IsCollected||(await catalog.ReadCollectionFlags([first.Item!])).Single())throw new InvalidOperationException("取消星标未清除该文件的全部收藏归属。");
         await QuickCollect(first);
-        await catalog.DeleteCollection(id);RefreshCollectionBadges();await ResolveRow(first,rootId,lifetime.Token);
-        if(!first.IsCollected)throw new InvalidOperationException("仍属于另一个收藏夹时星标被错误清除。");
-        await catalog.DeleteCollection(nextId);RefreshCollectionBadges();await ResolveRow(first,rootId,lifetime.Token);
-        if(first.IsCollected)throw new InvalidOperationException("删除最后一个收藏夹后星标未清除。");
+        await DeleteCollectionAndRefresh(id);
+        await collectionBadgeTask.WaitAsync(TimeSpan.FromSeconds(5));
+        if(!first.IsCollected||!second.IsCollected)throw new InvalidOperationException("仍属于另一个收藏夹时星标被错误清除。");
+        // Exercise the actual management command. A user can click either
+        // visible star immediately after the deletion has been reported.
+        int refreshes=0;
+        verifyCollectionBadgeRead=async()=>{refreshes++;await Task.Delay(250,lifetime.Token);};
+        try{await DeleteCollectionAndRefresh(nextId).WaitAsync(TimeSpan.FromSeconds(5));}
+        finally{verifyCollectionBadgeRead=null;}
+        bool firstStar=first.IsCollected,secondStar=second.IsCollected;
+        var flags=await catalog.ReadCollectionFlags([first.Item!,second.Item!]);
+        report["lastCollectionRemoved"]=new{refreshes,first=firstStar,second=secondStar,store=flags};
+        if(refreshes==0||firstStar||secondStar||flags.Any(flag=>flag))throw new InvalidOperationException("删除最后一个收藏夹后可见星标未清除。");
         verifyCollectionDialog=(_,_)=>{dialogs++;return Task.CompletedTask;};
         await QuickCollect(first);if(dialogs!=6)throw new InvalidOperationException("上次收藏夹删除后没有重新选择。");
         verifyCollectionDialog=null;
