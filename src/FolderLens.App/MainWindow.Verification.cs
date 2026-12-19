@@ -548,8 +548,13 @@ public sealed partial class MainWindow
         try
         {
             folderGrouping=new();await OpenRoot(source);if(metadataTask is not null)await metadataTask;await RefreshQuery();
-            await WaitUntil(()=>visible.Any(item=>item.Thumbnail is not null&&FilesGrid.ContainerFromItem(item) is not null),TimeSpan.FromSeconds(20));
-            var initial=visible.Where(item=>item.Thumbnail is not null&&FilesGrid.ContainerFromItem(item) is not null).OrderBy(item=>item.Ordinal).ToArray();
+            // WinUI may keep the first or focused container alive even at
+            // the opposite end. Sample several genuinely loaded cells before
+            // scrolling and require at least one of them to be recycled.
+            bool Loaded(FileRow item)=>item.Thumbnail is not null&&FilesGrid.ContainerFromItem(item) is not null;
+            await WaitUntil(()=>visible.Count(Loaded)>=4,TimeSpan.FromSeconds(20));
+            var initial=visible.Where(Loaded).OrderBy(item=>item.Ordinal).ToArray();
+            report["loadedBeforeScroll"]=initial.Length;
             var old=initial[0];
             // An untouched folder is held at its start; scrolling to the end is
             // user movement, as the wheel/scrollbar input path declares it.

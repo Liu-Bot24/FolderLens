@@ -113,12 +113,25 @@ public sealed partial class MainWindow
         await WaitUntil(()=>results?.Count==24,TimeSpan.FromSeconds(20));
         for(int i=0;i<24;i++)
         {
-            var row=(FileRow)results![i]!;FilesGrid.ScrollIntoView(row);
-            await WaitUntil(()=>row.Thumbnail is not null||row.ThumbnailError.Length>0,TimeSpan.FromSeconds(20));
+            // Relinquish the previous anchor just as a wheel/keyboard gesture
+            // does. A realized offscreen card deliberately receives no work.
+            var requested=results!;var row=(FileRow)requested[i]!;
+            AcceptBrowserInteraction(changesViewport:true);
+            FilesGrid.ScrollIntoView(row,ScrollIntoViewAlignment.Leading);FilesGrid.UpdateLayout();
+            try{await WaitUntil(()=>HasThumbnailViewport(row)&&(row.Thumbnail is not null||row.ThumbnailError.Length>0),TimeSpan.FromSeconds(20));}
+            catch(TimeoutException)
+            {
+                report["stalledVideo"]=new{i,sameResults=ReferenceEquals(requested,results),sameRow=ReferenceEquals(results?[i],row),
+                    row.Ordinal,state=row.ThumbnailState.ToString(),visible=visible.Contains(row),inViewport=HasThumbnailViewport(row),
+                    requested=thumbnailRequests.ContainsKey(row),offset=FindScrollViewer(FilesGrid)?.VerticalOffset,keepBrowserStart,
+                    browserMovementPending,owner=browserOffsetOwner?.Offset,thumbnailWorkCount,queryBusy};
+                throw;
+            }
             if(row.Thumbnail is null)throw new InvalidOperationException($"批量视频封面失败 {i}: {row.ThumbnailError}");
             if(i%4==0)
             {
-                await SelectPreview(row);
+                if(!await SelectBrowserOrdinal(requested,i,lifetime.Token)||!ReferenceEquals(row,selected))
+                    throw new InvalidOperationException("视频滚动期间选中项发生变化。");
                 if(previewReadySelection!=selection||fitBitmap is null)throw new InvalidOperationException("批量封面期间前台预览失败。");
             }
         }
