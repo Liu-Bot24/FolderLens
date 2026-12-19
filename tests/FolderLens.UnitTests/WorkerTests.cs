@@ -78,10 +78,43 @@ public sealed class WorkerTests
         string cache=Path.Combine(Path.GetTempPath(),"FolderLens-tests",Guid.NewGuid().ToString("N"));
         await using var worker=new WorkerClient(exe,cache);var context=new RequestContext("root",1,1,1,1,1);
         var first=await worker.Request(jpeg,"fit",context,new(256,256),CancellationToken.None);Assert.Equal("fit",first.Message.Quality);Assert.True(File.Exists(first.AssetPath));
-        using var cancel=new CancellationTokenSource(150);
+        // Start the 150 ms timer only after the request crossed the pipe.
+        // Under suite load the foreground lease itself can take longer.
+        using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        bool sent=false;
+        worker.BeforeResponseRead=(operation,_)=>
+        {
+            Assert.Equal("rawDevelop",operation);
+            sent=true;cancel.CancelAfter(150);
+            return Task.CompletedTask;
+        };
         await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>worker.Request(raw,"rawDevelop",context with{SelectionGeneration=2},new(1600,1200),cancel.Token));
+        Assert.True(sent);worker.BeforeResponseRead=null;
         var next=await worker.Request(jpeg,"fit",context with{SelectionGeneration=3},new(128,128),CancellationToken.None);
         Assert.NotEqual(first.Message.WorkerInstanceId,next.Message.WorkerInstanceId);Assert.Equal(3,next.Message.Context!.SelectionGeneration);Assert.True(File.Exists(next.AssetPath));
+    }
+    [Fact] public async Task QueuedCancellationPreservesTheWorkerAndItsPreviousOutput()
+    {
+        string root=ProjectRoot(),jpeg=Path.Combine(root,"artifacts","m0","formats","synthetic.jpeg");
+        var resources=new WorkerResources(new(0,16L<<30,4L<<30,8L<<30,0,0,0,8,false,true));
+        string cache=Path.Combine(Path.GetTempPath(),"FolderLens-queued-cancel",Guid.NewGuid().ToString("N"));
+        await using var worker=new WorkerClient(WorkerExecutable(root),cache,WorkerPriority.Foreground,resources);
+        var context=new RequestContext("root",1,1,1,1,1);
+        var first=await worker.Request(jpeg,"fit",context,new(256,256),default);
+        using(var held=await resources.Acquire(WorkerPriority.Foreground))
+        using(var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+        {
+            var queued=worker.Request(Path.Combine(root,"fixtures","public","sony-a7r4a-14bit.ARW"),"rawDevelop",
+                context with{SelectionGeneration=2},new(1600,1200),cancel.Token);
+            Assert.Equal(1,resources.Snapshot.Pending);
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>queued);
+            Assert.Equal(0,resources.Snapshot.Pending);
+        }
+        var next=await worker.Request(jpeg,"fit",context with{SelectionGeneration=3},new(128,128),default);
+        Assert.Equal(first.Message.WorkerInstanceId,next.Message.WorkerInstanceId);
+        Assert.True(File.Exists(first.AssetPath));
+        await worker.ReleaseAsset(first);await worker.ReleaseAsset(next);
     }
     [Fact] public async Task BinaryFitLeavesThePipeAlignedForProbeAndEncodedThumbnail()
     {
