@@ -359,21 +359,41 @@ public sealed partial class MainWindow
         if(FilesList.ItemsSource is not null||FilesGrid.ItemsSource is null||!ranges.SequenceEqual(SelectedOrdinals(FilesGrid)))errors.Add("网格视图订阅或选区迁移失败");
         ClearResultSelection();
         var displayed=results!;var item=(await catalog!.ReadPage(resultHandle!.Id,0,1))[0];
-        foreach(bool cancelRoot in new[]{false,true})
+        var projection=FilesGrid.ItemsSource;
+        foreach(string scenario in new[]{"offscreen","retained","rootChanged"})
         {
+            bool offscreen=scenario=="offscreen",cancelRoot=scenario=="rootChanged";
             var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var old=new VirtualResults(1,async(_,token)=>{entered.TrySetResult();await Task.Delay(Timeout.Infinite,token);return new[]{item};});
             int reads=0;using var next=new VirtualResults(1,(_,_)=>{reads++;return Task.FromResult<IReadOnlyList<SnapshotItem>>([item]);});
             var row=(FileRow)old[0]!;next.Retain(row,0,null);results=old;
+            // Keep a real GridView consumer while changing the page provider.
+            // A detached placeholder should be cancelled on the next layout.
+            AttachBrowserView(offscreen?null:new[]{row});
+            FilesGrid.UpdateLayout();
+            if(!offscreen)await WaitUntil(()=>HasThumbnailViewport(row),TimeSpan.FromSeconds(5));
             var loading=LoadRowProperties(row);await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
-            results=next;await LoadRowProperties(row); // Existing request owns the row.
+            var owner=propertyCancellations[row].Token;
+            var dispatched=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            QueueThumbnailViewport();
+            DispatcherQueue.TryEnqueue(()=>dispatched.TrySetResult());
+            await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            bool inView=HasThumbnailViewport(row),cancelled=owner.IsCancellationRequested;
+            if(inView==offscreen||cancelled!=offscreen)errors.Add("属性读取与视口不一致："+scenario);
+            // Publish and retire in the same turn. A dispatch in between
+            // would already be allowed to start fetching the new page.
+            if(row.Item is not null||reads!=0)errors.Add("旧数据源退役前意外读取新页");
+            results=next;
+            if(!offscreen)await LoadRowProperties(row); // Existing request owns the row.
             if(cancelRoot){scanStop.Cancel();CancelThumbnails();}old.Dispose();
             await loading.WaitAsync(TimeSpan.FromSeconds(3));
+            report[scenario]=new{inView,cancelled,reads,loaded=row.Item is not null,properties=row.DemandedPropertiesLoaded};
             if(propertyRequests.Contains(row))errors.Add("属性请求未释放");
-            if(!cancelRoot&&(row.Item is null||reads!=1))errors.Add("旧页取消后没有从新源接续");
-            if(cancelRoot&&(row.Item is not null||reads!=0))errors.Add("切根取消后错误接续");
+            if(!offscreen&&!cancelRoot&&(row.Item?.EntryId!=item.EntryId||reads!=1||!row.DemandedPropertiesLoaded))errors.Add("旧页取消后没有从新源接续");
+            if((offscreen||cancelRoot)&&(row.Item is not null||reads!=0))errors.Add("离屏或切根取消后错误接续");
+            AttachBrowserView(null);
         }
-        results=displayed;scanStop.Dispose();scanStop=new CancellationTokenSource();
+        results=displayed;AttachBrowserView(projection);scanStop.Dispose();scanStop=new CancellationTokenSource();
         const string sentinel="新查询状态";
         verifyRetirementBarrier=()=>{queryRequest++;ResultSummary.Text=sentinel;DirectoryScopeLabel.Text=sentinel;ToolTipService.SetToolTip(DirectoryScopeLabel,sentinel);return Task.CompletedTask;};
         try{await RefreshQuery();}finally{verifyRetirementBarrier=null;}
