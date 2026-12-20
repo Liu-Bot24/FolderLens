@@ -89,17 +89,36 @@ public sealed partial class MainWindow : Window
     private byte[] markdownDocument=[];
     private ulong markdownNavigationId;
 
-    public MainWindow()
+    public MainWindow():this(new(null,null),null){}
+    internal MainWindow(ActivationRequest activation,string? directory)
     {
+        InitialActivation=activation;InitialDataDirectory=directory;
         StartStartupMeasurements();
-        InitializeComponent();
+        // An Explorer image starts without constructing the directory browser.
+        if(directory is not null&&IsExplorerPicture(activation))
+        {
+            var screen=Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id,Microsoft.UI.Windowing.DisplayAreaFallback.Primary).OuterBounds;
+            previewWorker=new(Path.Combine(AppContext.BaseDirectory,"workers","FolderLens.Media.Worker.exe"),Path.Combine(directory,"temp","direct-preview"));
+            startupOrder=ExplorerSort.Read(activation.RequestedForeground,activation.File!);
+            startupDecode=ReadDirectImage(activation.File!,screen.Width,screen.Height,false,lifetime.Token);
+        }
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory,"Assets","FolderLens.ico"));
+        AppWindow.Closing+=OnClosing;
+        if(startupDecode is null)BuildBrowser();
+    }
+    private bool browserBuilt;
+    private void BuildBrowser()
+    {
+        if(browserBuilt)return;
+        if(Content is not null)Content=null;
+        InitializeComponent();
+        if(directImage is {} active)WindowHost.Children.Add(active.Surface);
+        browserBuilt=true;
         InitializeWindowChrome();
         InitializeDesktop();
         ObserveThumbnailViewport(FilesGrid);ObserveThumbnailViewport(FilesList);
         InitializeBrowserEmptyState();
-        AppWindow.Closing+=OnClosing;
-        Shell.Loaded+=async(_,_)=>await Initialize();
+        if(initialFrame is null)Shell.Loaded+=async(_,_)=>await Initialize();
         animationTimer=DispatcherQueue.CreateTimer();animationTimer.IsRepeating=false;animationTimer.Tick+=async(_,_)=>await AdvanceAnimation(false);
         AppWindow.Changed+=(_,_)=>{if(!AppWindow.IsVisible||AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter {State:Microsoft.UI.Windowing.OverlappedPresenterState.Minimized})PauseAnimationForDetail();};
         InitializeAudio();
@@ -112,11 +131,20 @@ public sealed partial class MainWindow : Window
     private long directoryEntryRequest;
     private async Task Initialize()
     {
+        var startupImage=initialFrame;
         if(startupClock is not null)startupShellLoadedAt=startupClock.Elapsed.TotalMilliseconds;
         using var initialization=browserWork.Enter();if(initialization is null||closing)return;
         try
         {
             string[] args=Environment.GetCommandLineArgs();bool deployedVerification=args.Contains("--verify-refresh")&&args.Contains("--verify-deployed");dataDirectory=InitialDataDirectory??await AppPaths.DataDirectory(args);
+            string worker=Path.Combine(AppContext.BaseDirectory,"workers","FolderLens.Media.Worker.exe");
+            if(!deployedVerification&&!File.Exists(worker))
+            {
+                var current=new DirectoryInfo(AppContext.BaseDirectory);
+                while(current is not null && !File.Exists(Path.Combine(current.FullName,"FolderLens.slnx")))current=current.Parent;
+                if(current is not null)worker=Path.Combine(current.FullName,"src","FolderLens.Media.Worker","bin","Release","net10.0-windows10.0.26100.0","win-x64","FolderLens.Media.Worker.exe");
+            }
+            verificationComponents["media"]=Path.GetRelativePath(AppContext.BaseDirectory,worker);
             await InitializeNavigationTree();
             StartupStage("navigation");
             if(args.Contains("--verify-refresh")&&args.Contains("--verify-navigation-roots"))VerifyInitialNavigation();
@@ -130,16 +158,8 @@ public sealed partial class MainWindow : Window
             await RestoreDesktop();
             await RestoreDirectoryMode();
             StartupStage("desktopAndCollections");
-            string worker=Path.Combine(AppContext.BaseDirectory,"workers","FolderLens.Media.Worker.exe");
-            if(!deployedVerification&&!File.Exists(worker))
-            {
-                var current=new DirectoryInfo(AppContext.BaseDirectory);
-                while(current is not null && !File.Exists(Path.Combine(current.FullName,"FolderLens.slnx")))current=current.Parent;
-                if(current is not null)worker=Path.Combine(current.FullName,"src","FolderLens.Media.Worker","bin","Release","net10.0-windows10.0.26100.0","win-x64","FolderLens.Media.Worker.exe");
-            }
-            verificationComponents["media"]=Path.GetRelativePath(AppContext.BaseDirectory,worker);
             quickPictureWorker=new(worker,Path.Combine(RuntimeDataDirectory,"temp","quick-image"),WorkerPriority.Visible);
-            previewWorker=new(worker,Path.Combine(RuntimeDataDirectory,"temp","preview"));thumbnailWorker=new(worker,Path.Combine(RuntimeDataDirectory,"temp","thumbnails"),WorkerPriority.Visible);metadataWorker=new(worker,Path.Combine(RuntimeDataDirectory,"temp","metadata"),WorkerPriority.Metadata);prefetchWorker=new(worker,Path.Combine(RuntimeDataDirectory,"temp","prefetch"),WorkerPriority.Prefetch);
+            previewWorker??=new(worker,Path.Combine(RuntimeDataDirectory,"temp","preview"));thumbnailWorker=new(worker,Path.Combine(RuntimeDataDirectory,"temp","thumbnails"),WorkerPriority.Visible);metadataWorker=new(worker,Path.Combine(RuntimeDataDirectory,"temp","metadata"),WorkerPriority.Metadata);prefetchWorker??=new(worker,Path.Combine(RuntimeDataDirectory,"temp","prefetch"),WorkerPriority.Prefetch);
             secondThumbnailWorker=new(worker,Path.Combine(RuntimeDataDirectory,"temp","thumbnails-2"),WorkerPriority.Visible);
             thumbnailPool.Enqueue(thumbnailWorker);thumbnailPool.Enqueue(secondThumbnailWorker);
             for(int i=2;i<WorkerResources.Shared.ThumbnailConcurrency;i++)
@@ -171,7 +191,7 @@ public sealed partial class MainWindow : Window
             // An address/tree request made during initialization owns startup.
             // Restoring the last session must not replace that newer user intent.
             if(directoryEntryRequest>0||pendingFileOpen is not null)return;
-            if(InitialActivation.File is not null||InitialActivation.Root is not null)await OpenActivation(InitialActivation);
+            if(InitialActivation.File is not null||InitialActivation.Root is not null)await OpenActivation(InitialActivation,startupImage);
             else
             {
                 var session=await settings.Load<SavedView>("last-session.json");
@@ -194,6 +214,7 @@ public sealed partial class MainWindow : Window
             }
             else ShowBrowserError(ex);
         }
+        finally{if(startupImage is not null)FinishDirectImage(startupImage);}
     }
     private static string Tag(ComboBox box)=>((ComboBoxItem)box.SelectedItem).Tag.ToString()!;
     private FilterSpec CurrentFilter(bool navigationDraft=false)
@@ -344,6 +365,7 @@ public sealed partial class MainWindow : Window
             }
             accepted=true;
             if(fileOpen?.ShowImageViewer==true)externalImageSession??=new(acceptedView);
+            explorerOrder=fileOpen?.FirstFrame?.Order;
             if(restoredView is not null)
             {
                 if(!collectionScope&&restoredView.Ordinary is {} mode)directoryMode=directoryMode with{Ordinary=mode};
@@ -591,7 +613,9 @@ public sealed partial class MainWindow : Window
             if(!scanPreview){metadataDemandStop.Cancel();metadataDemandStop.Dispose();metadataDemandStop=new();_=StartMetadataRefresh();}if(!scanPreview)PreferScanDirectory(rootId,filter.DirectoryScope);attempt=attempt with{FilterHash=QueryFilterHash(filter)};ShowActiveFilters(filter);if(!scanPreview)ResultSummary.Text="正在更新浏览结果…";string? previousPath=BrowserPath(selected);long restoreSelectionRequest=browserSelectionRequest;
             var activeList=DetailsMode.IsChecked==true?(ListViewBase)FilesList:FilesGrid;
 
-            if(resultHandle is null&&!FirstPageMatches(filter))
+            if(explorerOrder?.Sort!=filter.Sort||!OrdinaryDirectory||filter.DirectoryScope.Length>0)explorerOrder=null;
+            var order=explorerOrder;
+            if(order is null&&resultHandle is null&&!FirstPageMatches(filter))
             {
                 var first=await catalog.ReadFirstPage(filter,queryToken,deferGrouping:filter.Grouping.Enabled);if(!IsCurrent()||closing||PreviewInterrupted())return;
                 PublishFirstPage(filter,first.Items);
@@ -600,7 +624,7 @@ public sealed partial class MainWindow : Window
                 if(!IsCurrent()||closing)return;
                 if(verifyFirstPageBarrier is not null)await verifyFirstPageBarrier(queryToken);
             }
-            queryPhase="createSnapshot";long snapshotStarted=Stopwatch.GetTimestamp();var handle=await catalog.CreateSnapshot(filter,epoch,gen,queryToken);
+            queryPhase="createSnapshot";long snapshotStarted=Stopwatch.GetTimestamp();var handle=await catalog.CreateSnapshot(filter,epoch,gen,queryToken,order?.Names);
             if(!IsCurrent() || closing){await catalog.ReleaseSnapshot(handle.Id);return;}
             // The most recently built candidate is not necessarily the one displayed.
             // Hold a real lease until replacement/close, including across discarded builds.
@@ -860,7 +884,7 @@ public sealed partial class MainWindow : Window
                 catch(InvalidDataException){ /* Unrecognized binary content stays in Other. */ }
                 if(current!=selection||token.IsCancellationRequested)return;
             }
-            await RenderSelectedContent(row,current,token);
+            await RenderSelectedContent(row,current,token,fileOpen?.FirstFrame);
             rendered=current==selection&&!token.IsCancellationRequested&&previewReadySelection==current;
             UpdateViewerInformation();
             if(slideShow&&current==selection&&row.Kind=="image")slideTimer?.Start();
@@ -876,18 +900,28 @@ public sealed partial class MainWindow : Window
             interaction==browserInteractionVersion&&viewerRevision==viewerModeRevision&&
             ReferenceEquals(row,selected)&&row.Kind=="image"&&fitBitmap is not null&&previewFailure is null&&
             string.Equals(SourcePath(row),fileOpen.Path,StringComparison.OrdinalIgnoreCase))
-            await EnterFullScreen();
+        {
+            if(fileOpen.FirstFrame is not {Dismissed:true})
+            {
+                await EnterFullScreen();
+                if(fileOpen.FirstFrame is {} first&&first==directImage&&fullScreen)
+                {
+                    FinishDirectImage(first);
+                    if(first.Wheel!=0)await NavigateViewerWheel(first.Wheel);
+                }
+            }
+        }
         if(rendered)await CompleteStaticPreviewPixels(row,current,token);
         if(current==selection&&!closing&&!offlinePreview&&row.Kind=="image")await LoadSelectedExif(row,current,token);
     }
-    private async Task RenderSelectedContent(FileRow row,long current,CancellationToken token)
+    private async Task RenderSelectedContent(FileRow row,long current,CancellationToken token,DirectImage? direct=null)
     {
         string path=SourcePath(row),kind=row.Kind;
         var bookmark=TakePreviewBookmark(row);
         TextScroll.Visibility=kind is "text" or "markdown"?Visibility.Visible:Visibility.Collapsed;TextTools.Visibility=TextScroll.Visibility;UpdateReaderControls();ImageCanvas.Visibility=kind=="image"?Visibility.Visible:Visibility.Collapsed;
         if(kind=="image")
         {
-            try{await LoadImage(row,current,token);}catch(Exception ex) when(IsSourceUnavailable(ex)){if(!await ShowOfflineThumbnail(row,current,token))throw;}
+            try{await LoadImage(row,current,token,direct);}catch(Exception ex) when(IsSourceUnavailable(ex)){if(!await ShowOfflineThumbnail(row,current,token))throw;}
             if(current==selection&&!token.IsCancellationRequested&&bookmark is {ImagePage:>0}&&!offlinePreview)await ImagePage(bookmark.ImagePage-imagePage);
         }
         else if(kind is "text" or "markdown")
@@ -909,11 +943,12 @@ public sealed partial class MainWindow : Window
         if(current==selection&&!token.IsCancellationRequested)previewReadySelection=current;
     }
     private RequestContext Context(FileRow row,long current)=>new(rootId,epoch,generation,current,row.Item!.Version,1,resultHandle?.Id);
-    private async Task LoadImage(FileRow row,long current,CancellationToken cancellation)
+    private async Task LoadImage(FileRow row,long current,CancellationToken cancellation,DirectImage? direct)
     {
         string path=SourcePath(row);int width=Math.Max(256,(int)(ImageCanvas.ActualWidth*Shell.XamlRoot.RasterizationScale)),height=Math.Max(256,(int)(ImageCanvas.ActualHeight*Shell.XamlRoot.RasterizationScale));
         RecordPreviewStage(current,"prefetch");
-        bool raw=FileKinds.Raw.Contains(Path.GetExtension(path));var cached=await FindPrefetched(row,width,height,cancellation);WorkerEnvelope? message=null;
+        bool raw=FileKinds.Raw.Contains(Path.GetExtension(path));var message=AdoptDirectImage(row,current,direct);
+        var cached=message is null?await FindPrefetched(row,width,height,cancellation):null;
         bool startedPrefetch=false;
         verifyPreviewStage?.Invoke(cached is null?"prefetchMiss":"prefetchHit");
         if(current!=selection||cancellation.IsCancellationRequested)return;
@@ -923,7 +958,7 @@ public sealed partial class MainWindow : Window
             if(current!=selection||cancellation.IsCancellationRequested)return;
             if(presented)message=cached.Message;else cached=null;
         }
-        if(cached is null)
+        if(message is null)
         {
             RecordPreviewStage(current,"decode");
             long start=Stopwatch.GetTimestamp();
@@ -1123,16 +1158,16 @@ public sealed partial class MainWindow : Window
             catch{bitmap?.Dispose();throw;}
         }
     }
-    private async Task<CanvasBitmap> LoadLocalBitmap(string path)
+    private async Task<CanvasBitmap> LoadLocalBitmap(string path,ICanvasResourceCreator? device=null)
     {
         using var stream=await Windows.Storage.Streams.FileRandomAccessStream.OpenAsync(path,Windows.Storage.FileAccessMode.Read);
-        return await CanvasBitmap.LoadAsync(ImageCanvas,stream);
+        return await CanvasBitmap.LoadAsync(device??ImageCanvas,stream);
     }
-    private CanvasBitmap CreatePixelBitmap(PixelPayload layout,byte[] pixels)
+    private CanvasBitmap CreatePixelBitmap(PixelPayload layout,byte[] pixels,ICanvasResourceCreator? device=null)
     {
         layout.Validate();
         if(pixels.Length!=layout.ByteLength)throw new InvalidDataException("Invalid bitmap payload length.");
-        return CanvasBitmap.CreateFromBytes(ImageCanvas,pixels,layout.Width,layout.Height,
+        return CanvasBitmap.CreateFromBytes(device??ImageCanvas,pixels,layout.Width,layout.Height,
             Windows.Graphics.DirectX.DirectXPixelFormat.R8G8B8A8UIntNormalized,96,CanvasAlphaMode.Premultiplied);
     }
     private async Task PresentFit(ImageReply reply,long current,CancellationToken cancellation,Func<bool>? canPresent=null)
@@ -1140,7 +1175,11 @@ public sealed partial class MainWindow : Window
         if(current!=selection||cancellation.IsCancellationRequested||canPresent?.Invoke()==false){await previewWorker!.ReleaseAsset(reply);cancellation.ThrowIfCancellationRequested();return;}
         RecordPreviewStage(current,"bitmap");
         var bitmap=await LoadRenderedBitmap(reply);if(current!=selection || cancellation.IsCancellationRequested||canPresent?.Invoke()==false){bitmap.Dispose();return;}
-        ReplaceDisplayedBitmap(bitmap);verifyBitmapSelection=current;sourceWidth=reply.Message.Metadata!.Value.GetProperty("width").GetInt32();sourceHeight=reply.Message.Metadata.Value.GetProperty("height").GetInt32();rawPreviewOnly=reply.Message.Quality=="rawEmbedded";TrackDisplayedFit(reply.Message);ImageCanvas.Opacity=1;ApplyViewerSizing();
+        DisplayFit(bitmap,reply.Message,current);
+    }
+    private void DisplayFit(CanvasBitmap bitmap,WorkerEnvelope message,long current)
+    {
+        ReplaceDisplayedBitmap(bitmap);verifyBitmapSelection=current;sourceWidth=message.Metadata!.Value.GetProperty("width").GetInt32();sourceHeight=message.Metadata.Value.GetProperty("height").GetInt32();rawPreviewOnly=message.Quality=="rawEmbedded";TrackDisplayedFit(message);ImageCanvas.Opacity=1;ApplyViewerSizing();
         RecordPreviewStage(current,"presented");
     }
     private void DrawImage(CanvasControl sender,CanvasDrawEventArgs args)
@@ -1684,7 +1723,10 @@ public sealed partial class MainWindow : Window
     private Task? shutdownTask;
     private void OnClosing(Microsoft.UI.Windowing.AppWindow sender,Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
     {
-        if(finalWindowClose)return;args.Cancel=true;_=RequestShutdown();
+        if(finalWindowClose)return;
+        args.Cancel=true;
+        if(!browserBuilt){lifetime.Cancel();return;}
+        _=RequestShutdown();
     }
     private Task RequestShutdown()=>shutdownTask??=Shutdown();
     private async Task Shutdown()

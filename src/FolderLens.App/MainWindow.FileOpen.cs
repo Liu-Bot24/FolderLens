@@ -6,16 +6,17 @@ namespace FolderLens.App;
 
 public sealed partial class MainWindow
 {
-    private async Task OpenActivation(ActivationRequest request)
+    private async Task OpenActivation(ActivationRequest request,DirectImage? startup=null)
     {
-        if(!string.IsNullOrEmpty(request.File))await OpenPath(request.File,request.ShowImageViewer);
+        if(!string.IsNullOrEmpty(request.File))await OpenPath(request.File,IsExplorerPicture(request),startup,request.RequestedForeground);
         else if(!string.IsNullOrEmpty(request.Root)){RootPath.Text=request.Root;await OpenRoot(request.Root);}
     }
 
     private sealed class PendingFileOpen(string path,long interaction,CancellationTokenSource cancellation,bool showImageViewer)
     {
+        public DirectImage? FirstFrame {get;init;}
         public bool ShowImageViewer {get;}=showImageViewer;
-        public string Path {get;}=path;
+        public string Path=>FirstFrame?.Path??path;
         public long Interaction {get;}=interaction;
         public CancellationTokenSource Cancellation {get;}=cancellation;
         public long RootVersion {get;set;}=-1;
@@ -33,22 +34,28 @@ public sealed partial class MainWindow
         &&!request.Cancellation.IsCancellationRequested&&request.Interaction==browserInteractionVersion
         &&(request.RootVersion<0||request.RootVersion==rootChangeVersion&&request.Navigation==directoryNavigationRequest);
 
-    private async Task OpenPath(string path,bool showImageViewer=false)
+    private async Task OpenPath(string path,bool showImageViewer=false,DirectImage? startup=null,long foreground=0)
     {
         CancelPendingFileOpen();path=Path.GetFullPath(path);
         using var cancellation=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        var request=new PendingFileOpen(path,browserInteractionVersion,cancellation,showImageViewer&&FileKinds.Candidate(path)=="image");
+        using var work=browserWork.Enter();
+        if(work is null||closing)return;
+        var first=startup??(showImageViewer?BeginDirectImage(path,foreground:foreground):null);
+        var request=new PendingFileOpen(path,browserInteractionVersion,cancellation,showImageViewer){FirstFrame=first};
         pendingFileOpen=request;
         try
         {
-            bool directory=await prefetchSourceProbe.IsDirectory(path,cancellation.Token);
+            if(first is not null&&startup is null)await DecodeDirectImage(first,cancellation.Token);
+            if(first is not null)first.Order=await first.OrderTask;
+            if(!OwnsFileOpen(request))return;
+            bool directory=first?.Message is null&&await prefetchSourceProbe.IsDirectory(path,cancellation.Token);
             if(!OwnsFileOpen(request))return;
             if(directory){pendingFileOpen=null;await OpenRoot(path);return;}
             string parent=Path.GetDirectoryName(path)??throw new ArgumentException("文件路径无效。");
             // Explicit file activation starts a neutral browser query. Keep the
             // user's hidden-file choice; never reveal every hidden file silently.
             var filter=new FilterSpec{RootId=rootId.Length>0?rootId:"file-open",Kinds=[],ShowHidden=ShowHidden.IsChecked==true,
-                Grouping=folderGrouping,MaxFolderLevels=request.ShowImageViewer?browseDepth:null};
+                Sort=first?.Order?.Sort??new(),Grouping=folderGrouping,MaxFolderLevels=request.ShowImageViewer?browseDepth:null};
             var view=new SavedView(parent,filter,null,0,DetailsMode.IsChecked==true){Ordinary=request.ShowImageViewer||directoryMode.Ordinary};
             await OpenRoot(parent,preserveDirectoryScope:true,restoredView:view,fileOpen:request,
                 canAccept:()=>OwnsFileOpen(request),onAccepted:()=>{request.RootVersion=rootChangeVersion;request.Navigation=directoryNavigationRequest;});
@@ -67,7 +74,11 @@ public sealed partial class MainWindow
             }
         }
         catch(OperationCanceledException) when(cancellation.IsCancellationRequested){}
-        finally{if(ReferenceEquals(pendingFileOpen,request))pendingFileOpen=null;}
+        finally
+        {
+            if(ReferenceEquals(pendingFileOpen,request))pendingFileOpen=null;
+            if(first is not null)FinishDirectImage(first);
+        }
     }
     private Task TryConsumeFileOpen()
     {
@@ -78,6 +89,7 @@ public sealed partial class MainWindow
     {
         try
         {
+            if(resultHandle is not null&&request.FirstFrame is {} first)first.Binding=true;
             string relative=Path.GetRelativePath(root,request.Path);
             if(resultHandle is {} handle&&results is {} source)
             {
@@ -85,6 +97,11 @@ public sealed partial class MainWindow
                 long? ordinal=await catalog!.FindOrdinal(handle.Id,relative,token);
                 if(!OwnsFileOpen(request)||!ReferenceEquals(resultHandle,handle)||!ReferenceEquals(results,source))return;
                 if(ordinal is null)return;
+                if(request.FirstFrame is {} image&&image==directImage)
+                {
+                    await SeedViewerCache(image,handle,token);
+                    if(!OwnsFileOpen(request)||!ReferenceEquals(results,source))return;
+                }
                 // Keep ownership and its cancellation through the target page
                 // read. Detach only at the synchronous selection commit point.
                 await SelectBrowserOrdinal(source,checked((int)ordinal.Value),token,request);

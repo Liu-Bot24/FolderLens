@@ -27,7 +27,7 @@ public partial class LensApplication : Application
             if(FolderLens.Core.DevelopmentDiagnostics.Enabled)diagnosticDirectory=Path.Combine(directory,"logs");
             var activation=ActivationRequest.Parse(command[1..]) with{RequestedForeground=launchForeground};
             var broker=await SingleInstanceBroker.Acquire(directory,activation);if(broker is null){Exit();return;}
-            var main=new MainWindow{InstanceBroker=broker,InitialDataDirectory=directory,InitialActivation=activation};window=main;
+            var main=new MainWindow(activation,directory){InstanceBroker=broker};window=main;
             if(command.Contains("--verify-refresh"))
             {
                 bool wide=command.Contains("--verify-wide");
@@ -37,7 +37,7 @@ public partial class LensApplication : Application
                 main.AppWindow.MoveAndResize(new(-16000,-16000,wide?3840:1280,wide?2088:900));
                 main.AppWindow.Show(false);
             }
-            else main.ShowAtStartup(launchForeground);
+            else await main.ShowAtStartup(launchForeground);
         }
         catch(Exception error)
         {

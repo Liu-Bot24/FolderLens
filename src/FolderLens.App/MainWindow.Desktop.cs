@@ -104,8 +104,14 @@ public sealed partial class MainWindow
         {
             DispatcherQueue.TryEnqueue(async()=>
             {
-                if(closing)return;WindowFocus.Show(this,request.RequestedForeground);
-                try{await OpenActivation(request);}
+                if(closing)return;
+                try
+                {
+                    // Install the full-screen surface before raising a minimized browser.
+                    var opening=OpenActivation(request);
+                    WindowFocus.Show(this,request.RequestedForeground);
+                    await opening;
+                }
                 catch(Exception ex){ShowError(ex);}
             });return Task.CompletedTask;
         },lifetime.Token);}catch(Exception ex){DispatcherQueue.TryEnqueue(()=>ShowError(ex));}

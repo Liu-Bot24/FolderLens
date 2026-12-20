@@ -192,8 +192,10 @@ public sealed partial class MainWindow
         if(SelectedDirectory(ActiveBrowser) is not null)return;
         if(selected is null&&results?.Count>0)ActiveBrowser.SelectedIndex=FolderCount(ActiveBrowser);
         if(selected is null)return;
-        wasMaximized=AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p&&p.State==Microsoft.UI.Windowing.OverlappedPresenterState.Maximized;
-        fullScreen=true;var entering=SetImmersive(true);SetFullScreenChrome(true);SetContentInTitleBar(false);AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen);FocusIfForeground(ImageCanvas,FocusState.Programmatic);
+        wasMaximized=directImage?.Maximized??(AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p&&p.State==Microsoft.UI.Windowing.OverlappedPresenterState.Maximized);
+        fullScreen=true;var entering=SetImmersive(true);SetFullScreenChrome(true);
+        if(directImage is null){SetContentInTitleBar(false);AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen);}
+        FocusIfForeground(ImageCanvas,FocusState.Programmatic);
         await entering;if(revision!=viewerModeRevision||!fullScreen)return;ApplyViewerSizing();
         await RefreshFullScreenFit(revision);
     }
@@ -208,13 +210,17 @@ public sealed partial class MainWindow
     private async Task LeaveFullScreen(bool toBrowser=true)
     {
         directoryStep?.Cancel();++viewerModeRevision;ResetViewerGesture();slideShow=false;slideTimer?.Stop();fullScreen=false;SetFullScreenChrome(false);
+        if(directImage is null)RestoreBrowserPresenter(wasMaximized);
+        if(toBrowser)await SetImmersive(false);else{await SetImmersive(true);FocusIfForeground(ImageCanvas,FocusState.Programmatic);ApplyViewerSizing();}
+    }
+    private void RestoreBrowserPresenter(bool maximized)
+    {
         AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.Default);SetContentInTitleBar(true);
-        if(wasMaximized)
+        if(maximized)
         {
             if(WindowFocus.IsForeground(this)&&AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p)p.Maximize();
             else maximizeOnActivation=true;
         }
-        if(toBrowser)await SetImmersive(false);else{await SetImmersive(true);FocusIfForeground(ImageCanvas,FocusState.Programmatic);ApplyViewerSizing();}
     }
     private void CaptureBrowserPosition()
     {

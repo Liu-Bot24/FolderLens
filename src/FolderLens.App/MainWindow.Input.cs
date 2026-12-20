@@ -107,6 +107,7 @@ public sealed partial class MainWindow
     }
     private bool CanRunViewerBinding(ViewerBinding binding,DependencyObject? source)
     {
+        if(directImage is not null)return !closing;
         if(closing||quickPreview is not null||ViewerPopupOwnsInput(source))return false;
         if(binding.Action==ViewerAction.ParentFolder)return CanNavigateParent;
         if(binding.Action is ViewerAction.Help or ViewerAction.Find or ViewerAction.OpenFolder or ViewerAction.FocusPath or ViewerAction.Refresh or ViewerAction.BackFolder or ViewerAction.ForwardFolder)return true;
@@ -163,6 +164,13 @@ public sealed partial class MainWindow
     {
         try
         {
+            if(directImage is {} opening)
+            {
+                if(action is ViewerAction.ReturnBrowser or ViewerAction.ToggleBrowser or ViewerAction.ToggleFullScreen)DismissDirectImage(opening);
+                else if(action is ViewerAction.Next or ViewerAction.Right or ViewerAction.Previous or ViewerAction.Left)
+                    QueueDirectWheel(opening,action is ViewerAction.Next or ViewerAction.Right?-120:120);
+                return;
+            }
             ResetViewerGesture();
             switch(action)
             {

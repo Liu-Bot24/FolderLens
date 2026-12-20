@@ -126,7 +126,24 @@ public sealed partial class MainWindow
         }
         try
         {
-            await Check(second,720,"open");
+            var beforeDirectory=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var allowDirectory=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            verifyRootAdmissionBarrier=async token=>{beforeDirectory.TrySetResult();await allowDirectory.Task.WaitAsync(token);};
+            DirectImage? decoded=null;
+            var opening=Check(second,720,"open");
+            try
+            {
+                await beforeDirectory.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                if(AppWindow.Presenter.Kind!=Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen)
+                    throw new InvalidOperationException("开始打开父目录前还未全屏显示指定图片。");
+                if(directImage is not {Bitmap:{} frame} earlyFrame||frame.SizeInPixels.Width!=720||!earlyFrame.Drawn.Task.IsCompletedSuccessfully)
+                    throw new InvalidOperationException("父目录开始前没有绘制目标原图。");
+                decoded=earlyFrame;
+                report["beforeDirectory"]=true;
+            }
+            finally{verifyRootAdmissionBarrier=null;allowDirectory.TrySetResult();await opening;}
+            if(decoded?.Adopted!=true||directImage is not null)throw new InvalidOperationException("目录就绪时未复用已显示的图片。");
+            report["firstFrameAdopted"]=true;
             await Check(first,640,"replace");
             await RunViewerAction(ViewerAction.Next);
             await WaitUntil(()=>selected?.Name==Path.GetFileName(second)&&previewReadySelection==selection&&!previewLoading,TimeSpan.FromSeconds(8));
@@ -135,6 +152,36 @@ public sealed partial class MainWindow
             if(fullScreen||immersive||!ReferenceEquals(ActiveBrowser.SelectedItem,selected)||selected?.Name!=Path.GetFileName(second))
                 throw new InvalidOperationException("返回列表没有保留所选文件。");
             report["siblingAndReturn"]=true;
+            async Task DuringOpen(ViewerAction action)
+            {
+                var reached=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var resume=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                verifyRootAdmissionBarrier=async token=>{reached.TrySetResult();await resume.Task.WaitAsync(token);};
+                var load=OpenActivation(ActivationRequest.Parse([first]));
+                try
+                {
+                    await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    if(directImage is null)throw new InvalidOperationException("首帧丢失。");
+                    if(action==ViewerAction.Right)
+                    {
+                        var shown=directImage;
+                        await WaitUntil(()=>shown.Ready.ContainsKey(Path.GetFileName(second)),TimeSpan.FromSeconds(6));
+                        QueueDirectWheel(shown,-120);
+                        await WaitUntil(()=>shown.Path==second&&shown.Bitmap?.SizeInPixels.Width==720,TimeSpan.FromSeconds(3));
+                        report["switchedBeforeDirectory"]=true;
+                    }
+                    else await RunViewerAction(action);
+                }
+                finally{verifyRootAdmissionBarrier=null;resume.TrySetResult();await load;}
+            }
+            await DuringOpen(ViewerAction.ReturnBrowser);
+            if(fullScreen||immersive||directImage is not null||selected?.Name!=Path.GetFileName(first)||!OrdinaryDirectory)
+                throw new InvalidOperationException("扫描期间按 Esc 后又进入全屏或没有回到原图。");
+            await DuringOpen(ViewerAction.Right);
+            await WaitUntil(()=>selected?.Name==Path.GetFileName(second)&&previewReadySelection==selection&&!previewLoading,TimeSpan.FromSeconds(8));
+            if(!fullScreen||sourceWidth!=720)throw new InvalidOperationException("未处理扫描期间的下一张。");
+            await ReturnToBrowser();
+            report["earlyEscapeAndNext"]=true;
             await OpenActivation(ActivationRequest.Parse(["--open",first]));
             if(fullScreen||immersive||selected?.Name!=Path.GetFileName(first))throw new InvalidOperationException("显式 --open 的列表预览行为被改变。");
             string text=Path.Combine(folder,"说明.txt");await File.WriteAllTextAsync(text,"FolderLens");
@@ -162,6 +209,38 @@ public sealed partial class MainWindow
             await RunViewerAction(ViewerAction.Last);
             await WaitUntil(()=>selected?.Name=="image-476.jpg"&&previewReadySelection==selection&&!previewLoading,TimeSpan.FromSeconds(8));
             report["completeFolderReachable"]=true;
+            // A non-alphabetical Explorer view must drive both the direct viewer
+            // and the final snapshot. Block the catalog until the wheel test ends.
+            var names=new[]{"image-000.jpg","image-377.jpg","image-002.jpg","image-010.jpg"};
+            startupOrder=Task.FromResult<ExplorerSort.Order?>(new(new("modified","desc"),
+                names.Select((name,index)=>(name,index)).ToDictionary(p=>p.name,p=>p.index)));
+            var reachedOrder=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var resumeOrder=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            verifyRootAdmissionBarrier=async token=>{reachedOrder.TrySetResult();await resumeOrder.Task.WaitAsync(token);};
+            var launch=OpenActivation(ActivationRequest.Parse([Path.Combine(many,names[0])]));
+            var times=new List<double>();
+            try
+            {
+                await reachedOrder.Task.WaitAsync(TimeSpan.FromSeconds(12));
+                var shown=directImage??throw new InvalidOperationException("未显示图片。");
+                foreach(int step in new[]{1,2,3,2,1})
+                {
+                    await WaitUntil(()=>shown.Ready.ContainsKey(names[step]),TimeSpan.FromSeconds(5));
+                    var tick=System.Diagnostics.Stopwatch.StartNew();
+                    QueueDirectWheel(shown,step>shown.Index?-120:120);
+                    await WaitUntil(()=>shown.Index==step,TimeSpan.FromSeconds(2));
+                    times.Add(tick.Elapsed.TotalMilliseconds);
+                    if(Path.GetFileName(shown.Path)!=names[step])throw new InvalidOperationException("连续滚动顺序不同。");
+                }
+            }
+            finally{verifyRootAdmissionBarrier=null;resumeOrder.TrySetResult();await launch;}
+            if(!fullScreen||selected?.Name!=names[1]||selected.Ordinal!=1||sourceWidth!=720)throw new InvalidOperationException("查看器交接时跳图。");
+            await ReturnToBrowser();
+            if(ActiveBrowser.SelectedItem!=selected||resultHandle is null||
+                !(await catalog!.ReadPage(resultHandle.Id,0,4)).Select(row=>row.RelativePath).SequenceEqual(names))
+                throw new InvalidOperationException("退出全屏后资源管理器顺序或选中项丢失。");
+            report["explorerViewOrder"]=true;
+            report["earlyWheelMs"]=times;
             string broken=Path.Combine(folder,"损坏.jpg");
             await File.WriteAllTextAsync(broken,"Not a JPEG");
             await OpenActivation(ActivationRequest.Parse([broken]));

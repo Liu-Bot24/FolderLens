@@ -314,7 +314,7 @@ public sealed partial class CatalogStore : IAsyncDisposable
         finally { snapshotGate.Release(); }
     }
 
-    public async Task<ResultHandle> CreateSnapshot(FilterSpec filter,long epoch,long generation,CancellationToken cancellation=default)
+    public async Task<ResultHandle> CreateSnapshot(FilterSpec filter,long epoch,long generation,CancellationToken cancellation=default,IReadOnlyDictionary<string,int>? viewOrder=null)
     {
         filter.Validate();
         await snapshotGate.WaitAsync(cancellation).ConfigureAwait(false);
@@ -324,14 +324,22 @@ public sealed partial class CatalogStore : IAsyncDisposable
             // Capacity readers may retain an older WAL frame. Never wait for them
             // on the scan writer's queue just to prepare a new browsing snapshot.
             await PrepareSnapshotWal(cancellation).ConfigureAwait(false);
-            return await reader.Execute(c=>BuildSnapshot(c,filter,epoch,generation,cancellation),cancellation).ConfigureAwait(false);
+            return await reader.Execute(c=>
+            {
+                if(viewOrder is null)return BuildSnapshot(c,filter,epoch,generation,cancellation);
+                // The mapping lives for this read only. Never serialize Explorer paths into saved filters.
+                c.CreateFunction<string,int>("lens_view_rank",name=>viewOrder.TryGetValue(name,out int rank)?rank:int.MaxValue,true);
+                try{return BuildSnapshot(c,filter,epoch,generation,cancellation,ordered:true);}
+                finally{c.CreateFunction<string,int>("lens_view_rank",null);}
+            },cancellation).ConfigureAwait(false);
         }
         finally { Volatile.Write(ref snapshotActive,0);Volatile.Write(ref snapshotUnderPressure,0);snapshotGate.Release(); }
     }
 
-    private ResultHandle BuildSnapshot(SqliteConnection c,FilterSpec filter,long epoch,long generation,CancellationToken cancellation)
+    private ResultHandle BuildSnapshot(SqliteConnection c,FilterSpec filter,long epoch,long generation,CancellationToken cancellation,bool ordered=false)
     {
         FilterQuery query=FilterSql.Build(filter);RegisterFunctions(c);
+        if(ordered)query=query with{OrderBy="lens_view_rank(f.name),"+query.OrderBy};
         using var session=DatabaseExecutor.Open(sessionPath);
         PruneSessions(session,limits.HistoryCount);
         // SQLite's page limit includes the freelist, so deleted histories are reused.

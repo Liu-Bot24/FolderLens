@@ -66,7 +66,7 @@ public sealed partial class MainWindow
 
     private void InitializeWindowChrome()
     {
-        SetContentInTitleBar(true);
+        if(directImage is null)SetContentInTitleBar(true);
         Shell.ActualThemeChanged+=(_,_)=>UpdateCaptionButtons();
         ApplyWindowMaterial(Application.Current.Resources.MergedDictionaries[1]);
     }
