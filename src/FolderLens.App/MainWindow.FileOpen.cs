@@ -45,7 +45,11 @@ public sealed partial class MainWindow
         pendingFileOpen=request;
         try
         {
-            if(first is not null&&startup is null)await DecodeDirectImage(first,cancellation.Token);
+            if(first is not null&&startup is null)
+            {
+                await DecodeDirectImage(first,cancellation.Token);
+                if(OwnsFileOpen(request)&&foreground!=0)WindowFocus.Show(this,foreground);
+            }
             if(first is not null)first.Order=await first.OrderTask;
             if(!OwnsFileOpen(request))return;
             bool directory=first?.Message is null&&await prefetchSourceProbe.IsDirectory(path,cancellation.Token);

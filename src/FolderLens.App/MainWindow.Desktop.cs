@@ -107,10 +107,8 @@ public sealed partial class MainWindow
                 if(closing)return;
                 try
                 {
-                    // Install the full-screen surface before raising a minimized browser.
-                    var opening=OpenActivation(request);
-                    WindowFocus.Show(this,request.RequestedForeground);
-                    await opening;
+                    if(!IsExplorerPicture(request))WindowFocus.Show(this,request.RequestedForeground);
+                    await OpenActivation(request);
                 }
                 catch(Exception ex){ShowError(ex);}
             });return Task.CompletedTask;

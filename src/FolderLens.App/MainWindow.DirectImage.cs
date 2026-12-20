@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using FolderLens.Contracts;
 using FolderLens.Core;
 using FolderLens.Infrastructure;
@@ -39,24 +40,50 @@ public sealed partial class MainWindow
     private ExplorerSort.Order? explorerOrder;
     private Task<ExplorerSort.Order?>? startupOrder;
     private DirectImage? directImage,initialFrame;
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd,int attribute,ref int value,int bytes);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmFlush();
+
+    // A WinUI HWND can expose its white class background before the first
+    // composition commit. Keep only the new viewer off the desktop until
+    // Win2D has drawn the requested bitmap and the compositor has presented it.
+    private async Task ShowFirstImage(DirectImage first,long foreground)
+    {
+        const int cloak=13;
+        var hwnd=WinRT.Interop.WindowNative.GetWindowHandle(this);
+        int enabled=1,disabled=0;
+        var committed=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Rendered(object? sender,object args)
+        {
+            if(first.Drawn.Task.IsCompletedSuccessfully)committed.TrySetResult();
+        }
+        bool hidden=DwmSetWindowAttribute(hwnd,cloak,ref enabled,sizeof(int))>=0;
+        try
+        {
+            CompositionTarget.Rendered+=Rendered;
+            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+            AppWindow.Show(false);
+            first.Canvas.Invalidate();
+            // Occlusion, display changes and device loss may suspend rendering.
+            await Task.WhenAny(committed.Task,Task.Delay(700,lifetime.Token));
+            if(hidden&&committed.Task.IsCompletedSuccessfully)await Task.Run(DwmFlush);
+        }
+        finally
+        {
+            CompositionTarget.Rendered-=Rendered;
+            if(hidden)DwmSetWindowAttribute(hwnd,cloak,ref disabled,sizeof(int));
+        }
+        if(!lifetime.IsCancellationRequested)WindowFocus.Show(this,foreground);
+    }
+
     private async Task StartImageViewer(long foreground)
     {
         var first=initialFrame=BeginDirectImage(InitialActivation.File!,startup:true);
         await DecodeDirectImage(first,lifetime.Token,startupDecode);
-        if(first.Bitmap is not null)
-        {
-            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
-            WindowFocus.Show(this,foreground);
-            FocusIfForeground(first.Canvas,FocusState.Programmatic);
-        }
-        if(first.Bitmap is not null)
-            await Task.WhenAny(first.Drawn.Task,Task.Delay(500,lifetime.Token));
+        if(first.Bitmap is not null)await ShowFirstImage(first,foreground);
         BuildBrowser();
-        if(directImage is not null)
-        {
-            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
-            FocusIfForeground(first.Canvas,FocusState.Programmatic);
-        }
+        if(directImage is not null)FocusIfForeground(first.Canvas,FocusState.Programmatic);
         startupDecode=null;
         if(lifetime.IsCancellationRequested){await RequestShutdown();return;}
         if(directImage is null)
@@ -104,13 +131,7 @@ public sealed partial class MainWindow
         image.Surface.Background=new SolidColorBrush(canvas.ClearColor);
         image.Surface.Children.Add(canvas);
         Canvas.SetZIndex(image.Surface,1);
-        if(browserBuilt)WindowHost.Children.Add(image.Surface);
-        else Content=image.Surface;
-        if(!startup&&AppWindow.Presenter.Kind!=AppWindowPresenterKind.FullScreen)
-        {
-            SetContentInTitleBar(false);
-            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
-        }
+        if(startup)Content=image.Surface;
         return image;
     }
 
@@ -160,6 +181,15 @@ public sealed partial class MainWindow
                 var device=CanvasDevice.GetSharedDevice();
                 image.Bitmap=reply.Message.Pixels is {} pixels?CreatePixelBitmap(pixels,reply.TakePixels(),device):await LoadLocalBitmap(reply.AssetPath!,device);
                 if(image!=directImage||closing){image.Bitmap.Dispose();image.Bitmap=null;return;}
+                if(browserBuilt)
+                {
+                    WindowHost.Children.Add(image.Surface);
+                    if(AppWindow.Presenter.Kind!=AppWindowPresenterKind.FullScreen)
+                    {
+                        SetContentInTitleBar(false);
+                        AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+                    }
+                }
                 image.Canvas.Invalidate();
                 PumpDirect(image);
                 // An occluded or minimized window need not receive a draw callback.
@@ -212,7 +242,7 @@ public sealed partial class MainWindow
         image.Canvas.RemoveFromVisualTree();
         if(!image.Adopted)image.Bitmap?.Dispose();
         image.Bitmap=null;
-        if(!browserBuilt||keepPresenter||fullScreen||closing)return;
+        if(!browserBuilt||keepPresenter||fullScreen||closing||AppWindow.Presenter.Kind!=AppWindowPresenterKind.FullScreen)return;
         RestoreBrowserPresenter(image.Maximized);
     }
 }
