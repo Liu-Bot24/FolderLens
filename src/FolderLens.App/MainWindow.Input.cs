@@ -493,7 +493,7 @@ public sealed partial class MainWindow
         if(FullScreenMedia)
         {
             var cross=new ToggleMenuFlyoutItem{Text="全屏时跨目录浏览",IsChecked=directoryMode.CrossFolders};
-            cross.Click+=async(_,_)=>await SetCrossDirectory(cross.IsChecked);
+            cross.Click+=(_,_)=>SetCrossDirectory(cross.IsChecked);
             viewerContextMenu.Items.Add(cross);
         }
         if(selected?.Kind=="image"){var settingsItem=new MenuFlyoutItem{Text="图片查看设置…"};settingsItem.Click+=ConfigureImageViewing;viewerContextMenu.Items.Add(settingsItem);}

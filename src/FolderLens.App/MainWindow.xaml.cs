@@ -343,6 +343,7 @@ public sealed partial class MainWindow : Window
                 if(requested!=rootChangeVersion||!OwnsAdmission())return;root=path;rootId=opened.RootId;epoch=opened.Epoch;activeBackgroundScan=null;
             }
             accepted=true;
+            if(fileOpen?.ShowImageViewer==true)externalImageSession??=new(acceptedView);
             if(restoredView is not null)
             {
                 if(!collectionScope&&restoredView.Ordinary is {} mode)directoryMode=directoryMode with{Ordinary=mode};
@@ -461,7 +462,7 @@ public sealed partial class MainWindow : Window
             }
             if(completedScan.State=="partial"&&completedScan.Files==0){ShowScanError(new IOException("无法读取此文件夹，请检查磁盘连接和访问权限后刷新。"));return;}
             if(activeId==rootId){QueueTreeRefresh();if(!BrowserSequenceLocked)await RefreshQuery(preserveViewport:true,scanPreview:true);else Status.Text+=" · 发现更多文件，点击“应用筛选”查看。";}
-            if(settings is not null)await settings.Save("last-root.json",activeRoot);
+            if(externalImageSession is null&&settings is not null)await settings.Save("last-root.json",activeRoot);
             if(activeId==rootId&&!scanStop.IsCancellationRequested)_=StartMetadataRefresh();
             if(reconcilePending)_=Reconcile();
         }

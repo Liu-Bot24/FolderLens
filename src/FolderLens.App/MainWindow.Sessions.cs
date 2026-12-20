@@ -34,9 +34,14 @@ public sealed partial class MainWindow
     private SavedView CaptureView(FilterSpec? filter=null)=>new(root,filter??CurrentFilter(),BrowserPath(selected),immersive?browserOffset:FindScrollViewer(DetailsMode.IsChecked==true?FilesList:FilesGrid)?.VerticalOffset??0,DetailsMode.IsChecked==true,
         immersive?(selected?.Ordinal==browserEntryOrdinal?browserAnchorPath:BrowserPath(selected)):VisibleBrowserPath(),CapturePreviewBookmark())
         {Ordinary=directoryMode.Ordinary,SelectedDirectoryPath=OrdinaryDirectory?SelectedDirectory(ActiveBrowser)?.FullPath:null};
-    private SavedView? CaptureClosingView()=>lastAppliedFilter is {} filter&&filter.RootId==rootId
+    // Shell activation borrows the existing window. A cold open has no live
+    // view to save, so leave the existing on-disk session untouched.
+    private sealed record ExternalImageSession(SavedView? Previous);
+    private ExternalImageSession? externalImageSession;
+    private SavedView? CaptureClosingView()=>externalImageSession is {} image?image.Previous:CaptureAppliedView();
+    private SavedView? CaptureAppliedView()=>lastAppliedFilter is {} filter&&filter.RootId==rootId
         ?CaptureView(OrdinaryDirectory&&TrySubmittedBrowserFilter(out var accepted)?accepted:filter):null;
-    private SavedView? CaptureAcceptedView()=>TrySubmittedBrowserFilter(out var filter)?CaptureView(filter):CaptureClosingView();
+    private SavedView? CaptureAcceptedView()=>TrySubmittedBrowserFilter(out var filter)?CaptureView(filter):CaptureAppliedView();
     private static FilterSpec NormalizeSavedBrowserFilter(FilterSpec filter)
     {
         filter=filter.ForBrowserView();string category=FileCategories.FromFilter(filter);

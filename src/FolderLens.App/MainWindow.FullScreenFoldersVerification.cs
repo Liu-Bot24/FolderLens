@@ -26,12 +26,24 @@ public sealed partial class MainWindow
                AppWindow.Presenter.Kind!=AppWindowPresenterKind.FullScreen||!ReferenceEquals(selected,ActiveBrowser.SelectedItem)||fitBitmap is null)
                 throw new InvalidOperationException("全屏跨目录结果错误："+string.Join(", ",seen)+" · "+Status.Text+" · "+QualityLabel.Text);
         }
+        // Upgrade from a version that persisted the previous run's off switch.
+        await settings!.Save("directory-view.json",new{Ordinary=false,CrossFolders=false});
+        await RestoreDirectoryMode();
+        if(OrdinaryDirectory||!directoryMode.CrossFolders)throw new InvalidOperationException("旧开关覆盖新启动的默认值。");
+        await OpenRoot(b);await SettleFunctionalCollection();
         await OpenActivation(ActivationRequest.Parse([Path.Combine(a,"01.png")]));
+        if(!OrdinaryDirectory||!directoryMode.CrossFolders)throw new InvalidOperationException("右键未使用普通浏览和跨目录。");
         await Expect(a,"01.png");
         await RunViewerAction(ViewerAction.Next);await Expect(a,"03.png");
-        await SetCrossDirectory(false);
+        SetCrossDirectory(false);
         await RunViewerAction(ViewerAction.Right);await Expect(a,"03.png");
-        await SetCrossDirectory(true);
+        await ReturnToBrowser();
+        if(!OrdinaryDirectory||CrossDirectorySwitch.IsOn)throw new InvalidOperationException("退回列表丢失本次开关。");
+        await OpenActivation(ActivationRequest.Parse([Path.Combine(a,"03.png")]));
+        await Expect(a,"03.png");
+        await ApplyViewerWheel(-120,new(100,100),0);await Expect(a,"03.png");
+        if(directoryMode.CrossFolders||await settings.Load<string>("last-root.json")!=b)throw new InvalidOperationException("再次打开重置了开关。");
+        SetCrossDirectory(true);
         await ApplyViewerWheel(-120,new(100,100),0);await Expect(b,"01.png");
         await RunViewerAction(ViewerAction.Previous);await Expect(a,"03.png");
         await RunViewerAction(ViewerAction.Right);await Expect(b,"01.png");
@@ -46,6 +58,10 @@ public sealed partial class MainWindow
         if(root!=b||ActiveBrowser.SelectedItem!=selected||FolderCount(ActiveBrowser)!=0||resultHandle?.Count!=3)throw new InvalidOperationException("返回列表位置错误。");
         await ApplyViewerWheel(-120,new(100,100),0);
         if(root!=b)throw new InvalidOperationException("小窗误跨目录。");
+        var prior=CaptureClosingView();
+        if(prior?.Root!=b||prior.Ordinary!=false||await settings.Load<string>("last-root.json")!=b)
+            throw new InvalidOperationException("外部查看覆盖了主窗口的穿透模式或目录。");
+        report["sessionSwitch"]=true;
         await NavigateHistory(false);await SettleFunctionalCollection();
         if(root!=a||selected?.Name!="03.png"||FolderCount(ActiveBrowser)!=1)throw new InvalidOperationException("跨目录返回后未恢复原图。");
         var args=Environment.GetCommandLineArgs();int option=Array.IndexOf(args,"--verify-fullscreen-folders");

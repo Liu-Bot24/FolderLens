@@ -90,7 +90,7 @@ public sealed partial class MainWindow
         Check(!OrdinaryDirectory&&FolderCount(ActiveBrowser)==0&&resultHandle?.Count==4,"穿透浏览未恢复");
         await ApplyBrowseDepth(1);await Settle();
         Check(ActiveBrowser.Items.Count==2&&FolderCount(ActiveBrowser)==0,"一层不应显示目录");
-        await SwitchDirectoryMode(true);await Settle();await SetCrossDirectory(false);
+        await SwitchDirectoryMode(true);await Settle();SetCrossDirectory(false);
         Check(ActiveBrowser.Items.Count==4&&browseDepth==1&&!directoryMode.CrossFolders,"未保留穿透偏好");
         await SelectBrowserOrdinal(results!,1,lifetime.Token);
         await Task.Run(()=>Directory.CreateDirectory(Path.Combine(current,"New")));
@@ -99,7 +99,7 @@ public sealed partial class MainWindow
         await SwitchDirectoryMode(false);await Settle();
         Check(ActiveBrowser.Items.Count==2&&browseDepth==1&&resultHandle?.Count==2,"返回穿透层数错误");
         report["ordinaryMode"]=true;
-        await SetCrossDirectory(true);
+        SetCrossDirectory(true);
         report["status"]="PASS";
     }
 

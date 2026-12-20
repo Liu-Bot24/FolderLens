@@ -12,6 +12,8 @@ namespace FolderLens.App;
 
 public sealed partial class MainWindow
 {
+    // Only the browser choice survives a restart. Ignore CrossFolders in older JSON.
+    private sealed record DirectoryPreference(bool Ordinary);
     private FolderBrowsing directoryMode=new();
     private bool updatingModeControls;
     private bool OrdinaryDirectory=>directoryMode.Ordinary&&activeCollectionId is null;
@@ -22,7 +24,8 @@ public sealed partial class MainWindow
     private static DirectoryCard? SelectedDirectory(ListViewBase view)=>view.SelectedItem as DirectoryCard;
     private async Task RestoreDirectoryMode()
     {
-        directoryMode=await settings!.Load<FolderBrowsing>("directory-view.json")??new();
+        var preference=await settings!.Load<DirectoryPreference>("directory-view.json");
+        directoryMode=new(Ordinary:preference?.Ordinary??false);
         UpdateBrowseDepthLabel();
     }
     private void DisplayMode(bool ordinary)
@@ -48,20 +51,20 @@ public sealed partial class MainWindow
             await RestoreSavedView(saved,false);
         }
         else DisplayMode(ordinary);
-        if(!closing&&settings is not null)await settings.Save("directory-view.json",directoryMode);
+        if(closing||directoryMode.Ordinary!=ordinary)return;
+        externalImageSession=null;
+        if(settings is not null)await settings.Save("directory-view.json",new DirectoryPreference(ordinary));
     }
-    private async void ToggleCrossDirectory(object sender,RoutedEventArgs args)
+    private void ToggleCrossDirectory(object sender,RoutedEventArgs args)
     {
-        if(!updatingModeControls&&controlsReady&&sender is ToggleSwitch toggle)await SetCrossDirectory(toggle.IsOn);
+        if(!updatingModeControls&&controlsReady&&sender is ToggleSwitch toggle)SetCrossDirectory(toggle.IsOn);
     }
-    private async Task SetCrossDirectory(bool enabled)
+    private void SetCrossDirectory(bool enabled)
     {
         if(directoryMode.CrossFolders==enabled)return;
         if(!enabled)directoryStep?.Cancel();
         directoryMode=directoryMode with{CrossFolders=enabled};
         UpdateBrowseDepthLabel();UpdateCommandAvailability();
-        try{if(settings is not null)await settings.Save("directory-view.json",directoryMode);}
-        catch(Exception error){if(!closing)ShowError(error);}
     }
     private async Task<BitmapImage?> LoadDirectoryIcon()
     {

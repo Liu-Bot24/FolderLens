@@ -143,7 +143,7 @@ public sealed partial class MainWindow
         await loading;
         if(!closing&&ReferenceEquals(resultHandle,next.Handle))
         {
-            if(settings is not null)await settings.Save("last-root.json",root);
+            if(externalImageSession is null&&settings is not null)await settings.Save("last-root.json",root);
             _=StartMetadataRefresh();
         }
     }
