@@ -2,17 +2,26 @@
 
 # FolderLens
 
-[![Stars](https://img.shields.io/github/stars/Liu-Bot24/FolderLens?style=flat&label=Stars)](https://github.com/Liu-Bot24/FolderLens/stargazers) [![Forks](https://img.shields.io/github/forks/Liu-Bot24/FolderLens?style=flat&label=Forks)](https://github.com/Liu-Bot24/FolderLens/forks) ![Views 14d](https://github-stats.liu-qi.cn/api/badge/Liu-Bot24/FolderLens/views14d.svg?v=4) ![Clones 14d](https://github-stats.liu-qi.cn/api/badge/Liu-Bot24/FolderLens/clones14d.svg?v=4) [![Downloads](https://img.shields.io/github/downloads/Liu-Bot24/FolderLens/total?style=flat&label=Downloads)](https://github.com/Liu-Bot24/FolderLens/releases) [![Release](https://img.shields.io/github/v/release/Liu-Bot24/FolderLens?style=flat&label=Release)](https://github.com/Liu-Bot24/FolderLens/releases)
+[![Stars](https://img.shields.io/github/stars/Liu-Bot24/FolderLens?style=flat&label=Stars)](https://github.com/Liu-Bot24/FolderLens/stargazers) [![Forks](https://img.shields.io/github/forks/Liu-Bot24/FolderLens?style=flat&label=Forks)](https://github.com/Liu-Bot24/FolderLens/forks) ![Views 14d](https://github-stats.liu-qi.cn/api/badge/Liu-Bot24/FolderLens/views14d.svg?v=4) ![Clones 14d](https://github-stats.liu-qi.cn/api/badge/Liu-Bot24/FolderLens/clones14d.svg?v=4) [![Downloads](https://img.shields.io/github/downloads/Liu-Bot24/FolderLens/total?style=flat&label=Downloads)](https://github.com/Liu-Bot24/FolderLens/releases) [![Release](https://img.shields.io/github/v/release/Liu-Bot24/FolderLens?include_prereleases&style=flat&label=Release)](https://github.com/Liu-Bot24/FolderLens/releases)
 
-![FolderLens：多层文件夹，一处浏览；图片、视频、音频与文本的浏览及预览示意](docs/assets/folderlens-hero.svg)
+![FolderLens：多层文件夹，一处浏览；Windows 11 与 macOS 双平台界面示意](docs/assets/folderlens-hero.svg)
 
 </div>
 
-**在一个视图中浏览文件夹及其子目录，保留文件原有的位置。**
+**一个窗口，浏览多层目录里的照片、视频、音频和文档。**
 
-FolderLens 是一款面向 Windows 的文件浏览工具，适合查看分散在多层文件夹中的照片、视频、音频和文本。选择一个文件夹，即可汇总浏览其中的文件，按类型和属性筛选，并在列表与预览之间切换，无需先搬动或导入文件。
+普通浏览时，双击进入子目录。切到穿透浏览，可以把多层目录里的文件放到一起查看、筛选和预览，原文件留在原处。
 
-目前为 **Windows 11 x64 预览版**。
+## 下载
+
+[FolderLens 0.1.0 预览版（2026-12-26）](https://github.com/Liu-Bot24/FolderLens/releases/tag/v0.1.0-preview.20261226) · [SHA-256 校验值](https://github.com/Liu-Bot24/FolderLens/releases/download/v0.1.0-preview.20261226/SHA256SUMS.txt)
+
+| 平台 | 下载 | 使用说明 |
+| --- | --- | --- |
+| Windows 11 · x64 | [安装版 EXE](https://github.com/Liu-Bot24/FolderLens/releases/download/v0.1.0-preview.20261226/FolderLens-0.1.0-preview.20261226-win-x64-setup.exe) · [便携版 ZIP](https://github.com/Liu-Bot24/FolderLens/releases/download/v0.1.0-preview.20261226/FolderLens-0.1.0-preview.20261226-win-x64-portable.zip) | [Windows 使用说明](#开始使用) |
+| macOS 26 及以上 · Apple 芯片 | [磁盘映像 DMG](https://github.com/Liu-Bot24/FolderLens/releases/download/v0.1.0-preview.20261226/FolderLens-0.1.0-preview.20261226-macos-arm64.dmg) | [macOS 使用说明](macOS/README.md) |
+
+Windows 软件包未签名。macOS 软件包使用临时签名，未经 Apple 公证，系统可能阻止打开。请先核对文件来源及校验值。
 
 ## 主要功能
 
@@ -26,23 +35,25 @@ FolderLens 是一款面向 Windows 的文件浏览工具，适合查看分散在
 
 ## 开始使用
 
+以下是 Windows 版的操作步骤。Mac 用户请参阅 [macOS 使用说明](macOS/README.md)。
+
 ### 系统要求
 
 - Windows 11，x64 处理器。
 - 将程序放在本机可写目录中，并保留程序包内的全部文件和子目录。
-- 运行所需组件已包含在程序包内。
+- 安装版和便携版首次准备时会从 GitHub、NuGet 和 LibRaw 官网下载约 280 MB 的媒体组件。程序会核对原始压缩包和解压文件的 SHA-256。完成后，日常启动无需再次下载。
 
 ### 启动程序
 
-**便携版**：完整解压程序包，打开 `app` 文件夹，运行 `FolderLens.App.exe`。不要直接在压缩包内运行，也不要只复制 EXE 文件。
+**安装版**　运行安装程序，按提示完成安装，再从开始菜单打开 FolderLens。默认安装位置为 `%LOCALAPPDATA%\Programs\FolderLens`。
 
-**安装版**：运行安装程序，按提示完成安装，再从开始菜单打开 FolderLens。默认安装位置为 `%LOCALAPPDATA%\Programs\FolderLens`。
+**便携版**　完整解压 ZIP，先运行根目录的 `Prepare-FolderLens.exe`。完成后打开 `app` 目录，运行 `FolderLens.App.exe`。以后直接运行后者即可。
 
-仓库的源码压缩包不是可直接运行的程序包。当前预览包未进行代码签名，Windows 可能显示未知发布者提示；请先确认文件来源。
+**离线准备**　按[组件清单](installer/online-components.json)中的链接提前下载四个原包，保留原文件名，无需解压。将它们放入安装程序或 `Prepare-FolderLens.exe` 旁的 `FolderLens-deps` 目录，再运行对应程序。如果校验失败，请重新下载提示中的文件。
 
 ### 第一次浏览
 
-1. 点击 **打开文件夹**，或在地址栏输入路径后按 Enter。
+1. 点击 **打开目录**，或在地址栏输入路径后按 Enter。
 2. 文件会随着扫描逐步显示，可用顶部分类和搜索框缩小范围。
 3. 选中文件，在左侧查看预览；图片可进入窗口预览或全屏预览。
 4. 通过目录树、上一级或返回按钮切换位置。
@@ -117,4 +128,4 @@ Markdown 不会自动加载网络资源；本地图片和视频必须位于当�
 
 ## 第三方声明
 
-第三方组件的版权与许可信息见程序包中的 `THIRD-PARTY-NOTICES.md` 和 `licenses` 文件夹。
+Windows 版第三方组件的版权与许可信息见程序包中的 `THIRD-PARTY-NOTICES.md` 和 `licenses` 文件夹。macOS 版使用 [GRDB.swift](macOS/App/GRDB-LICENSE.txt)。

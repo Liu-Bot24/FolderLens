@@ -1,0 +1,17 @@
+# Build outputs
+.build/
+build/
+*.xcarchive
+DerivedData/
+
+# Local-only agent and operator files
+DEVELOPMENT_LOG.md
+CLAUDE.local.md
+AGENTS.md
+.claude/
+.mac-host
+
+# Verification evidence fetched from the Mac
+evidence/
+
+.DS_Store

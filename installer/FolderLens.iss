@@ -124,3 +124,7 @@ begin
     end;
   end;
 end;
+
+#ifdef OnlineSteps
+#include "OnlineComponents.iss"
+#endif

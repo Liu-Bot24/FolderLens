@@ -1,0 +1,50 @@
+[
+  {
+    "name": "ffmpeg-8.1.2-full_build.7z",
+    "url": "https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/ffmpeg-8.1.2-full_build.7z",
+    "sha256": "0FFF188997A499B5382E0F66E845D4556C48C54F0113EBED4853D556DBDD7059",
+    "files": [
+      {
+        "member": "ffmpeg-8.1.2-full_build/bin/ffmpeg.exe",
+        "path": "native/ffmpeg/ffmpeg.exe"
+      },
+      {
+        "member": "ffmpeg-8.1.2-full_build/bin/ffprobe.exe",
+        "path": "native/ffmpeg/ffprobe.exe"
+      }
+    ]
+  },
+  {
+    "name": "netvips.native.win-x64.8.18.6.nupkg",
+    "url": "https://api.nuget.org/v3-flatcontainer/netvips.native.win-x64/8.18.6/netvips.native.win-x64.8.18.6.nupkg",
+    "sha256": "B2C61A8D487108E82ABDF4FA214C3211DA77FB78A10063939B898E1FC65B18AD",
+    "files": [
+      {
+        "member": "runtimes/win-x64/native/libvips-42.dll",
+        "path": "workers/libvips-42.dll"
+      }
+    ]
+  },
+  {
+    "name": "magick.net-q16-anycpu.14.17.2.nupkg",
+    "url": "https://api.nuget.org/v3-flatcontainer/magick.net-q16-anycpu/14.17.2/magick.net-q16-anycpu.14.17.2.nupkg",
+    "sha256": "B28A9ABF38AFE989D53A1F3F7F297601BD01529F437985CDE920D2606495258C",
+    "files": [
+      {
+        "member": "runtimes/win-x64/native/Magick.Native-Q16-x64.dll",
+        "path": "workers/Magick.Native-Q16-x64.dll"
+      }
+    ]
+  },
+  {
+    "name": "LibRaw-0.22.2-Win64.zip",
+    "url": "https://www.libraw.org/data/LibRaw-0.22.2-Win64.zip",
+    "sha256": "AC64FA12BB00A7581332D4C6AB918C0533FB3F119D6B668D47A6875410DCA948",
+    "files": [
+      {
+        "member": "LibRaw-0.22.2/bin/libraw.dll",
+        "path": "workers/libraw.dll"
+      }
+    ]
+  }
+]
